@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/gtkit/go-pay/paymgr"
-	"github.com/gtkit/json"
+	"github.com/gtkit/json/v2"
 )
 
 const testAppID = "wxtestappid000000"

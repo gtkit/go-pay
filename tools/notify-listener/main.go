@@ -43,7 +43,7 @@ import (
 
 	"github.com/gtkit/go-pay/alipay"
 	"github.com/gtkit/go-pay/paymgr"
-	"github.com/gtkit/json"
+	"github.com/gtkit/json/v2"
 )
 
 const (

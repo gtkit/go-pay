@@ -3,7 +3,7 @@ module github.com/gtkit/go-pay
 go 1.26
 
 require (
-	github.com/gtkit/json v0.2.11
+	github.com/gtkit/json/v2 v2.0.7
 	github.com/smartwalle/alipay/v3 v3.2.29
 	github.com/wechatpay-apiv3/wechatpay-go v0.2.21
 )

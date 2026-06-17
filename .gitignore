@@ -31,3 +31,7 @@ bin/
 dist/
 build/
 coverage/
+findings.md
+progress.md
+task_plan.md
+tools/
