@@ -145,13 +145,17 @@ func (p *Provider) QueryOrder(ctx context.Context, req *paymgr.QueryOrderRequest
 	if err != nil {
 		return nil, fmt.Errorf("wechat/v2: query order: %v", err)
 	}
+	paidAt, err := parseV2Time(result["time_end"])
+	if err != nil {
+		return nil, fmt.Errorf("wechat/v2: query order: parse time_end: %v", err)
+	}
 	return &paymgr.QueryOrderResponse{
 		Channel:       paymgr.ChannelWechatV2,
 		OutTradeNo:    result["out_trade_no"],
 		TransactionID: result["transaction_id"],
 		TradeStatus:   mapTradeState(result["trade_state"]),
 		TotalAmount:   totalFee,
-		PaidAt:        parseV2Time(result["time_end"]),
+		PaidAt:        paidAt,
 		BuyerID:       result["openid"],
 	}, nil
 }
@@ -281,13 +285,32 @@ func (p *Provider) ParseNotify(_ context.Context, r *http.Request) (*paymgr.Noti
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", paymgr.ErrInvalidNotify, err)
 	}
+	paidAt, err := parseV2Time(m["time_end"])
+	if err != nil {
+		return nil, fmt.Errorf("%w: parse time_end: %v", paymgr.ErrInvalidNotify, err)
+	}
+
+	// 商户订单号为通知必返字段；交易成功时渠道交易号与正金额缺一不可，
+	// 缺失说明报文异常，不得作为入账依据。
+	if m["out_trade_no"] == "" {
+		return nil, fmt.Errorf("%w: missing out_trade_no", paymgr.ErrInvalidNotify)
+	}
+	if status == paymgr.TradeStatusPaid {
+		if m["transaction_id"] == "" {
+			return nil, fmt.Errorf("%w: missing transaction_id on success notify", paymgr.ErrInvalidNotify)
+		}
+		if totalFee <= 0 {
+			return nil, fmt.Errorf("%w: missing or non-positive total_fee on success notify", paymgr.ErrInvalidNotify)
+		}
+	}
+
 	result := &paymgr.NotifyResult{
 		Channel:       paymgr.ChannelWechatV2,
 		OutTradeNo:    m["out_trade_no"],
 		TransactionID: m["transaction_id"],
 		TradeStatus:   status,
 		TotalAmount:   totalFee,
-		PaidAt:        parseV2Time(m["time_end"]),
+		PaidAt:        paidAt,
 		BuyerID:       m["openid"],
 	}
 	if attach := m["attach"]; attach != "" {
@@ -369,6 +392,10 @@ func (p *Provider) ParseRefundNotify(_ context.Context, r *http.Request) (*paymg
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", paymgr.ErrInvalidNotify, err)
 	}
+	refundedAt, err := parseV2Time(info["success_time"])
+	if err != nil {
+		return nil, fmt.Errorf("%w: parse success_time: %v", paymgr.ErrInvalidNotify, err)
+	}
 	return &paymgr.RefundNotifyResult{
 		Channel:             paymgr.ChannelWechatV2,
 		OutTradeNo:          info["out_trade_no"],
@@ -378,7 +405,7 @@ func (p *Provider) ParseRefundNotify(_ context.Context, r *http.Request) (*paymg
 		RefundStatus:        mapRefundStatus(info["refund_status"]),
 		RefundAmount:        refundFee,
 		TotalAmount:         totalFee,
-		RefundedAt:          parseV2Time(info["success_time"]),
+		RefundedAt:          refundedAt,
 		UserReceivedAccount: info["refund_recv_accout"],
 	}, nil
 }

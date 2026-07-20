@@ -271,3 +271,85 @@ func TestParseNotifyPlatformCertRotation(t *testing.T) {
 		t.Fatalf("ParseNotify() with unknown cert error = %v, want ErrInvalidNotify", err)
 	}
 }
+
+// migrationMchID 迁移测试专用商户号，与轮换测试隔离。
+const migrationMchID = "1900008888"
+
+// signedNotifyRequest 构造由任意 RSA 私钥签名、指定序列号头的合法回调请求。
+func signedNotifyRequest(t *testing.T, key *rsa.PrivateKey, serial, apiV3Key string, plaintext []byte) *http.Request {
+	t.Helper()
+	pc := &platformCert{key: key, serial: serial}
+	return rotationNotifyRequest(t, pc, apiV3Key, plaintext)
+}
+
+func TestParseNotifyPublicKeyMigration(t *testing.T) {
+	merchantKey, _ := sharedTestKeys(t)
+	platCert := newPlatformCert(t, 0xD4)
+	pubKeyPair, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("GenerateKey() error = %v", err)
+	}
+
+	cfg := baseConfig(merchantKey)
+	cfg.MchID = migrationMchID
+	cfg.WechatPayPublicKeyID = testPubKeyID
+	cfg.WechatPayPublicKey = &pubKeyPair.PublicKey
+	cfg.WechatPayCertificate = platCert.cert // 公钥 + 平台证书 = 灰度迁移期
+
+	// 预注册指向模拟端点的下载器，Provider 构造时经 HasDownloader 短路不触网。
+	cs := &certServer{t: t, apiV3Key: cfg.MchAPIv3Key, serving: platCert}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v3/certificates", cs.serve)
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	target, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("parse test server url: %v", err)
+	}
+	dlClient, err := core.NewClient(t.Context(),
+		option.WithMerchantCredential(cfg.MchID, cfg.MchCertSerialNumber, merchantKey),
+		option.WithoutValidator(),
+		option.WithHTTPClient(&http.Client{Transport: rewriteTransport{target: target}}),
+	)
+	if err != nil {
+		t.Fatalf("core.NewClient() error = %v", err)
+	}
+	mgr := downloader.MgrInstance()
+	if err := mgr.RegisterDownloaderWithClient(t.Context(), dlClient, cfg.MchID, cfg.MchAPIv3Key); err != nil {
+		t.Fatalf("RegisterDownloaderWithClient() error = %v", err)
+	}
+	t.Cleanup(func() { mgr.RemoveDownloader(context.Background(), cfg.MchID) })
+
+	provider, err := NewProviderWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("NewProviderWithConfig() error = %v", err)
+	}
+
+	plaintext := testTransactionPlaintext(t, cfg.MchID, cfg.AppID)
+
+	// 平台证书签名的存量回调通过。
+	if _, err := provider.ParseNotify(t.Context(), rotationNotifyRequest(t, platCert, cfg.MchAPIv3Key, plaintext)); err != nil {
+		t.Fatalf("ParseNotify() with platform cert error = %v", err)
+	}
+	// 公钥签名的新回调同样通过。
+	if _, err := provider.ParseNotify(t.Context(),
+		signedNotifyRequest(t, pubKeyPair, testPubKeyID, cfg.MchAPIv3Key, plaintext)); err != nil {
+		t.Fatalf("ParseNotify() with public key error = %v", err)
+	}
+}
+
+func TestPublicKeyOnlyModeSkipsDownloader(t *testing.T) {
+	merchantKey, platformKey := sharedTestKeys(t)
+
+	cfg := baseConfig(merchantKey)
+	cfg.MchID = "1900007777" // 独立商户号：断言纯公钥路径不注册下载器
+	cfg.WechatPayPublicKeyID = testPubKeyID
+	cfg.WechatPayPublicKey = &platformKey.PublicKey
+
+	if _, err := NewProviderWithConfig(t.Context(), cfg); err != nil {
+		t.Fatalf("NewProviderWithConfig() error = %v", err)
+	}
+	if downloader.MgrInstance().HasDownloader(t.Context(), cfg.MchID) {
+		t.Fatal("public-key-only provider should not register a certificate downloader")
+	}
+}

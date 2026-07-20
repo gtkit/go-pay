@@ -28,15 +28,18 @@ func TestParseTimeRFC3339(t *testing.T) {
 		t.Fatalf("parse expected time: %v", err)
 	}
 
-	got := parseTime(input)
+	got, err := parseTime(input)
+	if err != nil {
+		t.Fatalf("parseTime(%q) error = %v", input, err)
+	}
 	if !got.Equal(want) {
 		t.Fatalf("parseTime(%q) = %v, want %v", input, got, want)
 	}
 }
 
-func TestParseTimeInvalidReturnsZero(t *testing.T) {
-	if got := parseTime("not-a-time"); !got.IsZero() {
-		t.Fatalf("parseTime returned %v, want zero time", got)
+func TestParseTimeInvalidReturnsError(t *testing.T) {
+	if got, err := parseTime("not-a-time"); err == nil {
+		t.Fatalf("parseTime(\"not-a-time\") = %v, want error", got)
 	}
 }
 

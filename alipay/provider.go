@@ -474,9 +474,11 @@ func (p *Provider) QueryOrder(ctx context.Context, req *paymgr.QueryOrderRequest
 
 	// 支付时间解析
 	if result.SendPayDate != "" {
-		if t, err := parseCNTime(result.SendPayDate); err == nil {
-			resp.PaidAt = t
+		t, err := parseCNTime(result.SendPayDate)
+		if err != nil {
+			return nil, fmt.Errorf("alipay: parse send_pay_date %q: %v", result.SendPayDate, err)
 		}
+		resp.PaidAt = t
 	}
 
 	return resp, nil
@@ -613,9 +615,11 @@ func (p *Provider) QueryRefund(ctx context.Context, req *paymgr.QueryRefundReque
 		resp.TotalAmount = cent
 	}
 	if result.GMTRefundPay != "" {
-		if t, err := parseCNTime(result.GMTRefundPay); err == nil {
-			resp.RefundedAt = t
+		t, err := parseCNTime(result.GMTRefundPay)
+		if err != nil {
+			return nil, fmt.Errorf("alipay: parse gmt_refund_pay %q: %v", result.GMTRefundPay, err)
 		}
+		resp.RefundedAt = t
 	}
 	return resp, nil
 }
@@ -626,6 +630,11 @@ const maxNotifyBytes = 1 << 20 // 1 MiB
 // ParseNotify 解析异步通知.
 //
 // smartwalle/alipay 的 DecodeNotification 内部已完成验签。
+//
+// 支付宝退款事件与支付事件共用本通知端点：TradeStatus 为 Refunded 时，
+// Metadata 中的 out_biz_no（商户退款请求号）、refund_fee（累计总退款金额，
+// 单位分）、gmt_refund（退款时间原串）仅用于定位退款单；本次退款金额与
+// 最终退款状态必须以 QueryRefund 主动查询结果为准。
 func (p *Provider) ParseNotify(ctx context.Context, r *http.Request) (*paymgr.NotifyResult, error) {
 	if r == nil || r.Body == nil {
 		return nil, fmt.Errorf("%w: nil request", paymgr.ErrInvalidNotify)
@@ -649,6 +658,10 @@ func (p *Provider) ParseNotify(ctx context.Context, r *http.Request) (*paymgr.No
 	}
 	if noti.AppId != p.cfg.AppID {
 		return nil, fmt.Errorf("%w: app_id mismatch, got %q", paymgr.ErrInvalidNotify, noti.AppId)
+	}
+	// 商户订单号为通知必返字段，缺失视为非法通知。
+	if noti.OutTradeNo == "" {
+		return nil, fmt.Errorf("%w: missing out_trade_no", paymgr.ErrInvalidNotify)
 	}
 
 	result := &paymgr.NotifyResult{
@@ -679,8 +692,20 @@ func (p *Provider) ParseNotify(ctx context.Context, r *http.Request) (*paymgr.No
 
 	// 支付时间
 	if noti.GmtPayment != "" {
-		if t, err := parseCNTime(noti.GmtPayment); err == nil {
-			result.PaidAt = t
+		t, err := parseCNTime(noti.GmtPayment)
+		if err != nil {
+			return nil, fmt.Errorf("%w: parse gmt_payment %q: %v", paymgr.ErrInvalidNotify, noti.GmtPayment, err)
+		}
+		result.PaidAt = t
+	}
+
+	// 交易成功的支付事件必须携带渠道交易号与正金额，缺失说明报文异常。
+	if result.TradeStatus == paymgr.TradeStatusPaid {
+		if result.TransactionID == "" {
+			return nil, fmt.Errorf("%w: missing trade_no on success notify", paymgr.ErrInvalidNotify)
+		}
+		if result.TotalAmount <= 0 {
+			return nil, fmt.Errorf("%w: missing or non-positive total_amount on success notify", paymgr.ErrInvalidNotify)
 		}
 	}
 
@@ -689,6 +714,26 @@ func (p *Provider) ParseNotify(ctx context.Context, r *http.Request) (*paymgr.No
 		metadata := decodePassbackParams(noti.PassbackParams)
 		if len(metadata) > 0 {
 			result.Metadata = metadata
+		}
+	}
+
+	// 退款事件透传退款单定位信息；与 passback 同名键冲突时以渠道字段为准。
+	if result.TradeStatus == paymgr.TradeStatusRefunded {
+		if result.Metadata == nil {
+			result.Metadata = make(map[string]string, 3)
+		}
+		if noti.OutBizNo != "" {
+			result.Metadata["out_biz_no"] = noti.OutBizNo
+		}
+		if noti.RefundFee != "" {
+			cent, err := yuanToCent(noti.RefundFee)
+			if err != nil {
+				return nil, fmt.Errorf("%w: parse refund_fee %q: %v", paymgr.ErrInvalidNotify, noti.RefundFee, err)
+			}
+			result.Metadata["refund_fee"] = strconv.FormatInt(cent, 10)
+		}
+		if noti.GmtRefund != "" {
+			result.Metadata["gmt_refund"] = noti.GmtRefund
 		}
 	}
 

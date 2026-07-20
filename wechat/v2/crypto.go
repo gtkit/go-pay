@@ -26,20 +26,22 @@ func formatV2Time(t time.Time) string {
 	return t.In(beijing).Format(v2TimeLayout)
 }
 
-// parseV2Time 解析微信 v2 东八区时间串，无法解析时返回零值。
+// parseV2Time 解析微信 v2 东八区时间串。
 //
 // 兼容两种格式：下单/查询的 time_end 为 "20060102150405"，
 // 退款通知的 success_time 为 "2006-01-02 15:04:05"。
-func parseV2Time(s string) time.Time {
+// 空串视为字段未返回（零值、无错误）；时间是对账依据，
+// 非空且无法解析时返回错误，不静默置零。
+func parseV2Time(s string) (time.Time, error) {
 	if s == "" {
-		return time.Time{}
+		return time.Time{}, nil
 	}
 	for _, layout := range []string{v2TimeLayout, "2006-01-02 15:04:05"} {
 		if t, err := time.ParseInLocation(layout, s, beijing); err == nil {
-			return t
+			return t, nil
 		}
 	}
-	return time.Time{}
+	return time.Time{}, fmt.Errorf("unsupported time %q", s)
 }
 
 // decryptRefundReqInfo 解密微信 v2 退款通知中的 req_info 字段。

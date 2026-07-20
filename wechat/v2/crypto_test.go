@@ -86,18 +86,28 @@ func TestPkcs7UnpadErrors(t *testing.T) {
 
 func TestParseV2Time(t *testing.T) {
 	tests := []struct {
-		name  string
-		input string
-		zero  bool
+		name    string
+		input   string
+		zero    bool
+		wantErr bool
 	}{
-		{"unified_format", "20180608103454", false},
-		{"refund_format", "2018-06-08 10:34:54", false},
-		{"empty", "", true},
-		{"invalid", "not-a-time", true},
+		{"unified_format", "20180608103454", false, false},
+		{"refund_format", "2018-06-08 10:34:54", false, false},
+		{"empty_as_absent", "", true, false},
+		{"invalid", "not-a-time", true, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := parseV2Time(tt.input)
+			got, err := parseV2Time(tt.input)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("parseV2Time(%q) = %v, want error", tt.input, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseV2Time(%q) error = %v", tt.input, err)
+			}
 			if tt.zero != got.IsZero() {
 				t.Fatalf("parseV2Time(%q).IsZero() = %v, want %v", tt.input, got.IsZero(), tt.zero)
 			}

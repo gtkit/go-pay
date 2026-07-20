@@ -224,7 +224,11 @@ provider, err := wechat.NewProvider(
 | `wechat.WithPublicKeyPEM(pem)` | 通过 PEM 文本设置微信支付公钥 |
 | `wechat.WithPublicKey(key)` | 直接设置已解析的公钥对象 |
 
-> **验签模式自动切换**：配置了公钥 ID 与公钥来源之一时，自动启用「微信支付公钥」验签，不再加载平台证书（适用于 2024 年起只下发公钥的新进件商户）；否则沿用平台证书模式。两种模式互斥，**公钥优先**。注意：公钥模式下商户私钥与商户证书序列号仍必填（用于请求签名）。
+> **验签模式自动切换**：配置了公钥 ID 与公钥来源之一时，自动启用「微信支付公钥」验签（适用于 2024 年起只下发公钥的新进件商户）；否则沿用平台证书模式。API 请求侧两种模式互斥，**公钥优先**。注意：公钥模式下商户私钥与商户证书序列号仍必填（用于请求签名）。
+>
+> **平台证书 → 公钥灰度迁移**：存量商户从平台证书切换到公钥期间，**同时配置公钥与平台证书**即可让回调通知自动组合验签——平台证书签名的存量回调与公钥签名的新回调均可通过（对应官方要求的灰度期双验签）。完全切换后移除平台证书配置，即回到纯公钥验签，不再依赖证书下载接口。
+>
+> **凭据轮换限制**：平台证书模式（含迁移期配置）的证书下载器在进程内按商户号全局复用；更换 APIv3 密钥、商户私钥或商户证书序列号后必须重启进程，否则证书下载与回调解密仍使用旧凭据。
 
 ### 6.2 必填信息
 
@@ -1080,6 +1084,16 @@ func handleWechatRefundNotify(w http.ResponseWriter, r *http.Request) {
 支付宝没有独立的退款异步通知端点，退款结果会复用支付通知端点（即 `UnifiedOrderRequest.NotifyURL`）推送回来。直接调用 `ParseRefundNotify` 会返回 `paymgr.ErrNotSupported`。
 
 正确做法：使用 `ParseNotify` 并通过 `TradeStatus == paymgr.TradeStatusRefunded` 识别退款事件。当回调的 `gmt_refund` 或 `refund_fee` 字段非空时，`go-pay` 会自动把 `TradeStatus` 映射为 `TradeStatusRefunded`。
+
+退款事件的 `NotifyResult.Metadata` 中会透传三个定位字段（报文缺失的键不写入）：
+
+| Metadata 键 | 含义 |
+|------------|------|
+| `out_biz_no` | 商户退款请求号（发起退款时的 `out_request_no`），用于定位是哪笔退款单 |
+| `refund_fee` | **累计**总退款金额（单位分，字符串）——注意支付宝通知中该字段是累计值，不是本次退款金额 |
+| `gmt_refund` | 退款时间（原始字符串） |
+
+多次部分退款时，通知本身无法给出"本次退款"的精确金额，**本次退款金额与最终退款状态必须以 `QueryRefund` 主动查询为准**，Metadata 仅用于定位退款单。
 
 ```go
 result, err := mgr.ParseNotify(ctx, paymgr.ChannelAlipay, r)

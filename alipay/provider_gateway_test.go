@@ -936,6 +936,99 @@ func TestParseNotify(t *testing.T) {
 			},
 			wantErr: paymgr.ErrInvalidNotify,
 		},
+		{
+			name: "missing_out_trade_no",
+			fields: map[string]string{
+				"app_id":       testGatewayAppID,
+				"trade_no":     "T8",
+				"trade_status": "TRADE_SUCCESS",
+				"total_amount": "12.34",
+			},
+			wantErr: paymgr.ErrInvalidNotify,
+		},
+		{
+			name: "success_missing_trade_no",
+			fields: map[string]string{
+				"app_id":       testGatewayAppID,
+				"out_trade_no": "ORD-N-9",
+				"trade_status": "TRADE_SUCCESS",
+				"total_amount": "12.34",
+			},
+			wantErr: paymgr.ErrInvalidNotify,
+		},
+		{
+			name: "success_missing_total_amount",
+			fields: map[string]string{
+				"app_id":       testGatewayAppID,
+				"out_trade_no": "ORD-N-10",
+				"trade_no":     "T10",
+				"trade_status": "TRADE_SUCCESS",
+			},
+			wantErr: paymgr.ErrInvalidNotify,
+		},
+		{
+			name: "success_zero_total_amount",
+			fields: map[string]string{
+				"app_id":       testGatewayAppID,
+				"out_trade_no": "ORD-N-11",
+				"trade_no":     "T11",
+				"trade_status": "TRADE_SUCCESS",
+				"total_amount": "0.00",
+			},
+			wantErr: paymgr.ErrInvalidNotify,
+		},
+		{
+			name: "invalid_gmt_payment",
+			fields: map[string]string{
+				"app_id":       testGatewayAppID,
+				"out_trade_no": "ORD-N-12",
+				"trade_no":     "T12",
+				"trade_status": "TRADE_SUCCESS",
+				"total_amount": "12.34",
+				"gmt_payment":  "not-a-time",
+			},
+			wantErr: paymgr.ErrInvalidNotify,
+		},
+		{
+			name: "refund_event_metadata_passthrough",
+			fields: map[string]string{
+				"app_id":          testGatewayAppID,
+				"out_trade_no":    "ORD-N-13",
+				"trade_no":        "T13",
+				"trade_status":    "TRADE_SUCCESS",
+				"total_amount":    "12.34",
+				"gmt_refund":      "2026-06-11 12:00:00",
+				"refund_fee":      "0.50",
+				"out_biz_no":      "RFD-13",
+				"passback_params": "refund_fee=should-be-overridden",
+			},
+			check: func(t *testing.T, result *paymgr.NotifyResult) {
+				t.Helper()
+				if result.TradeStatus != paymgr.TradeStatusRefunded {
+					t.Fatalf("TradeStatus = %q, want %q", result.TradeStatus, paymgr.TradeStatusRefunded)
+				}
+				if got := result.Metadata["out_biz_no"]; got != "RFD-13" {
+					t.Fatalf("Metadata[out_biz_no] = %q, want RFD-13", got)
+				}
+				if got := result.Metadata["refund_fee"]; got != "50" {
+					t.Fatalf("Metadata[refund_fee] = %q, want 50 (channel field overrides passback)", got)
+				}
+				if got := result.Metadata["gmt_refund"]; got != "2026-06-11 12:00:00" {
+					t.Fatalf("Metadata[gmt_refund] = %q", got)
+				}
+			},
+		},
+		{
+			name: "refund_event_invalid_refund_fee",
+			fields: map[string]string{
+				"app_id":       testGatewayAppID,
+				"out_trade_no": "ORD-N-14",
+				"trade_no":     "T14",
+				"trade_status": "TRADE_SUCCESS",
+				"refund_fee":   "abc",
+			},
+			wantErr: paymgr.ErrInvalidNotify,
+		},
 	}
 
 	for _, tt := range tests {

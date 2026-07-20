@@ -439,6 +439,64 @@ func TestParseNotifyInvalidTotalFee(t *testing.T) {
 	}
 }
 
+func TestParseNotifySuccessFieldValidation(t *testing.T) {
+	base := func() map[string]string {
+		return map[string]string{
+			"appid": testAppID, "mch_id": "10000100", "return_code": "SUCCESS", "result_code": "SUCCESS",
+			"out_trade_no": "ORD-1", "transaction_id": "42000", "total_fee": "100",
+		}
+	}
+	tests := []struct {
+		name    string
+		mutate  func(map[string]string)
+		wantMsg string
+	}{
+		{
+			name:    "missing_out_trade_no",
+			mutate:  func(m map[string]string) { delete(m, "out_trade_no") },
+			wantMsg: "missing out_trade_no",
+		},
+		{
+			name:    "success_missing_transaction_id",
+			mutate:  func(m map[string]string) { delete(m, "transaction_id") },
+			wantMsg: "missing transaction_id",
+		},
+		{
+			name:    "success_missing_total_fee",
+			mutate:  func(m map[string]string) { delete(m, "total_fee") },
+			wantMsg: "total_fee",
+		},
+		{
+			name:    "success_zero_total_fee",
+			mutate:  func(m map[string]string) { m["total_fee"] = "0" },
+			wantMsg: "total_fee",
+		},
+		{
+			name:    "invalid_time_end",
+			mutate:  func(m map[string]string) { m["time_end"] = "not-a-time" },
+			wantMsg: "time_end",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			params := base()
+			tt.mutate(params)
+			params["sign"] = sign(params, officialKey, SignTypeMD5)
+			data, _ := encodeXML(params)
+			p := newServerProvider(t, nil)
+
+			r := httptest.NewRequest(http.MethodPost, "/notify", bytes.NewReader(data))
+			_, err := p.ParseNotify(t.Context(), r)
+			if !errors.Is(err, paymgr.ErrInvalidNotify) {
+				t.Fatalf("ParseNotify() error = %v, want wrapped ErrInvalidNotify", err)
+			}
+			if !strings.Contains(err.Error(), tt.wantMsg) {
+				t.Fatalf("ParseNotify() error = %v, want %q message", err, tt.wantMsg)
+			}
+		})
+	}
+}
+
 func TestParseNotifyNilRequest(t *testing.T) {
 	p := newServerProvider(t, nil)
 

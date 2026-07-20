@@ -110,7 +110,7 @@ func (c *Config) Validate() error {
 	if c.MchPrivateKey == nil && c.MchPrivateKeyPEM == "" && c.MchPrivateKeyPath == "" {
 		return fmt.Errorf("wechat: mch_private_key, mch_private_key_pem or mch_private_key_path is required")
 	}
-	hasCert := c.WechatPayCertificate != nil || c.WechatPayCertificatePEM != "" || c.WechatPayCertificatePath != ""
+	hasCert := c.hasPlatformCertSource()
 	hasPublicKey := c.hasPublicKeySource()
 	if hasPublicKey && c.WechatPayPublicKeyID == "" {
 		return fmt.Errorf("wechat: wechat_pay_public_key_id is required when a wechat pay public key is provided")
@@ -160,6 +160,11 @@ func presence(set bool) string {
 // hasPublicKeySource 报告是否提供了微信支付公钥来源（对象 / PEM / 路径任一）。
 func (c *Config) hasPublicKeySource() bool {
 	return c.WechatPayPublicKey != nil || c.WechatPayPublicKeyPEM != "" || c.WechatPayPublicKeyPath != ""
+}
+
+// hasPlatformCertSource 报告是否提供了平台证书来源（对象 / PEM / 路径任一）。
+func (c *Config) hasPlatformCertSource() bool {
+	return c.WechatPayCertificate != nil || c.WechatPayCertificatePEM != "" || c.WechatPayCertificatePath != ""
 }
 
 // usePublicKey 报告是否启用微信支付公钥验签模式。
@@ -289,6 +294,11 @@ func NewProvider(ctx context.Context, opts ...Option) (*Provider, error) {
 //
 // 传入的 cfg 会被值拷贝，Provider 构造后修改原 Config 的字段不影响其行为；
 // 指针字段（私钥、证书、公钥）指向的对象仍与调用方共享，构造后请勿原地修改。
+//
+// 平台证书模式（含公钥+平台证书的迁移期配置）依赖 SDK 的证书下载器，
+// 下载器在进程内按商户号全局复用：同一商户号重复创建 Provider 时沿用
+// 首次注册的商户私钥与 APIv3 密钥。更换 MchAPIv3Key、商户私钥或商户
+// 证书序列号后必须重启进程，否则证书下载与回调解密仍使用旧凭据。
 func NewProviderWithConfig(ctx context.Context, cfg *Config) (*Provider, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("wechat: config is required")
@@ -335,6 +345,9 @@ func NewProviderWithConfig(ctx context.Context, cfg *Config) (*Provider, error) 
 // buildAuthCipher 按配置选择验签模式，返回 Client 初始化选项与回调验签器。
 //
 // 公钥模式使用 option.WithWechatPayPublicKeyAuthCipher + NewSHA256WithRSAPubkeyVerifier；
+// 若同时配置了平台证书（灰度迁移期），回调验签器改用组合验签器，平台证书
+// 签名的存量回调与公钥签名的新回调均可通过；完全切换后移除平台证书配置
+// 即回到纯公钥路径。
 // 平台证书模式使用 option.WithWechatPayAutoAuthCipher（自动下载并轮转平台证书），
 // 回调验签器复用其注册的证书下载器的动态证书源，与 API 应答验签共享同一来源，
 // 平台证书轮换后新序列号证书无需重建 Provider 即可生效。
@@ -351,6 +364,26 @@ func buildAuthCipher(cfg *Config, privateKey *rsa.PrivateKey) (core.ClientOption
 			cfg.WechatPayPublicKeyID,
 			publicKey,
 		)
+		if cfg.hasPlatformCertSource() {
+			// 平台证书→公钥灰度迁移期：微信侧回调可能仍由平台证书签名，
+			// 通知验签需同时支持两种签名。证书侧使用下载器动态证书源，
+			// 避免迁移期间证书轮换导致的静态快照失效。
+			if _, err := resolvePlatformCertificate(cfg); err != nil {
+				return nil, nil, fmt.Errorf("wechat: load platform cert: %w", err)
+			}
+			mgr := downloader.MgrInstance()
+			if !mgr.HasDownloader(context.Background(), cfg.MchID) {
+				if err := mgr.RegisterDownloaderWithPrivateKey(
+					context.Background(), privateKey, cfg.MchCertSerialNumber, cfg.MchID, cfg.MchAPIv3Key,
+				); err != nil {
+					return nil, nil, fmt.Errorf("wechat: register cert downloader for migration: %w", err)
+				}
+			}
+			combined := verifiers.NewSHA256WithRSACombinedVerifier(
+				mgr.GetCertificateVisitor(cfg.MchID), cfg.WechatPayPublicKeyID, *publicKey,
+			)
+			return opt, combined, nil
+		}
 		return opt, verifiers.NewSHA256WithRSAPubkeyVerifier(cfg.WechatPayPublicKeyID, *publicKey), nil
 	}
 
@@ -563,7 +596,11 @@ func (p *Provider) QueryOrder(ctx context.Context, req *paymgr.QueryOrderRequest
 	}
 
 	if result.SuccessTime != nil {
-		resp.PaidAt = parseTime(*result.SuccessTime)
+		t, err := parseTime(*result.SuccessTime)
+		if err != nil {
+			return nil, fmt.Errorf("wechat: parse success_time: %v", err)
+		}
+		resp.PaidAt = t
 	}
 
 	// APP 支付场景下 Payer 中的 openid 是用户在开放平台下的 openid
@@ -717,8 +754,26 @@ func (p *Provider) ParseNotify(ctx context.Context, r *http.Request) (*paymgr.No
 		result.TotalAmount = derefInt64(transaction.Amount.Total)
 	}
 
+	// 商户订单号为通知必返字段；交易成功时渠道交易号与正金额缺一不可，
+	// 缺失说明报文异常，不得作为入账依据。
+	if result.OutTradeNo == "" {
+		return nil, fmt.Errorf("%w: missing out_trade_no", paymgr.ErrInvalidNotify)
+	}
+	if result.TradeStatus == paymgr.TradeStatusPaid {
+		if result.TransactionID == "" {
+			return nil, fmt.Errorf("%w: missing transaction_id on success notify", paymgr.ErrInvalidNotify)
+		}
+		if result.TotalAmount <= 0 {
+			return nil, fmt.Errorf("%w: missing or non-positive amount.total on success notify", paymgr.ErrInvalidNotify)
+		}
+	}
+
 	if transaction.SuccessTime != nil {
-		result.PaidAt = parseTime(*transaction.SuccessTime)
+		t, err := parseTime(*transaction.SuccessTime)
+		if err != nil {
+			return nil, fmt.Errorf("%w: parse success_time: %v", paymgr.ErrInvalidNotify, err)
+		}
+		result.PaidAt = t
 	}
 
 	if transaction.Payer != nil && transaction.Payer.Openid != nil {
@@ -800,7 +855,11 @@ func (p *Provider) ParseRefundNotify(ctx context.Context, r *http.Request) (*pay
 		UserReceivedAccount: res.UserReceivedAccount,
 	}
 	if res.SuccessTime != "" {
-		result.RefundedAt = parseTime(res.SuccessTime)
+		t, err := parseTime(res.SuccessTime)
+		if err != nil {
+			return nil, fmt.Errorf("%w: parse success_time: %v", paymgr.ErrInvalidNotify, err)
+		}
+		result.RefundedAt = t
 	}
 	return result, nil
 }
@@ -1005,7 +1064,9 @@ func derefInt64(p *int64) int64 {
 }
 
 // 转换时间字符串为 time.Time.
-func parseTime(t string) time.Time {
+// parseTime 解析微信返回的时间字符串，兼容 RFC3339（含纳秒）与
+// "2006-01-02 15:04:05"。时间是对账依据，非法值返回错误，不静默置零。
+func parseTime(t string) (time.Time, error) {
 	layouts := []string{
 		time.RFC3339Nano,
 		time.RFC3339,
@@ -1013,10 +1074,10 @@ func parseTime(t string) time.Time {
 	}
 	for _, layout := range layouts {
 		if res, err := time.Parse(layout, t); err == nil {
-			return res
+			return res, nil
 		}
 	}
-	return time.Time{}
+	return time.Time{}, fmt.Errorf("unsupported time %q", t)
 }
 
 func resolvePrivateKey(cfg *Config) (*rsa.PrivateKey, error) {
