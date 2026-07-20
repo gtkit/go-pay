@@ -46,26 +46,41 @@ func TestCentToYuan(t *testing.T) {
 
 func TestYuanToCent(t *testing.T) {
 	tests := []struct {
-		name string
-		yuan string
-		want int64
+		name    string
+		yuan    string
+		want    int64
+		wantErr bool
 	}{
+		{name: "empty_as_absent", yuan: "", want: 0},
 		{name: "small", yuan: "0.29", want: 29},
 		{name: "fraction", yuan: "33.33", want: 3333},
 		{name: "whole", yuan: "56.43", want: 5643},
 		{name: "with_space", yuan: " 1.20 ", want: 120},
 		{name: "missing_whole", yuan: ".99", want: 99},
 		{name: "negative", yuan: "-1.05", want: -105},
-		{name: "extra_precision_truncated", yuan: "1.234", want: 123},
-		{name: "extra_zero_precision", yuan: "0.100", want: 10},
+		{name: "extra_zero_precision_lossless", yuan: "0.100", want: 10},
 		{name: "max_int64", yuan: "92233720368547758.07", want: math.MaxInt64},
-		{name: "overflow", yuan: "92233720368547758.08", want: 0},
-		{name: "invalid_text", yuan: "abc", want: 0},
+		{name: "extra_precision_lossy", yuan: "1.234", wantErr: true},
+		{name: "overflow", yuan: "92233720368547758.08", wantErr: true},
+		{name: "invalid_text", yuan: "abc", wantErr: true},
+		{name: "multi_dot", yuan: "12.3.4", wantErr: true},
+		{name: "bare_sign", yuan: "-", wantErr: true},
+		{name: "fraction_not_number", yuan: "1.2a", wantErr: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := yuanToCent(tt.yuan); got != tt.want {
+			got, err := yuanToCent(tt.yuan)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("yuanToCent(%q) = %d, want error", tt.yuan, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("yuanToCent(%q) unexpected error: %v", tt.yuan, err)
+			}
+			if got != tt.want {
 				t.Fatalf("yuanToCent(%q) = %d, want %d", tt.yuan, got, tt.want)
 			}
 		})

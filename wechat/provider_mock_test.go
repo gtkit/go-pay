@@ -831,6 +831,84 @@ func TestParseRefundNotifyMchIDMismatch(t *testing.T) {
 	}
 }
 
+func TestParseNotifyMissingIdentity(t *testing.T) {
+	env := newMockWechatEnv(t)
+
+	tests := []struct {
+		name      string
+		plaintext map[string]any
+		wantMsg   string
+	}{
+		{
+			name: "missing_mchid",
+			plaintext: map[string]any{
+				"appid": env.provider.cfg.AppID, "out_trade_no": "ORD-N-1", "trade_state": "SUCCESS",
+			},
+			wantMsg: "missing mchid",
+		},
+		{
+			name: "missing_appid",
+			plaintext: map[string]any{
+				"mchid": env.provider.cfg.MchID, "out_trade_no": "ORD-N-1", "trade_state": "SUCCESS",
+			},
+			wantMsg: "missing appid",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := env.notifyRequest("TRANSACTION.SUCCESS", mustJSON(t, tt.plaintext))
+
+			_, err := env.provider.ParseNotify(t.Context(), req)
+			if !errors.Is(err, paymgr.ErrInvalidNotify) {
+				t.Fatalf("ParseNotify() error = %v, want wrapped ErrInvalidNotify", err)
+			}
+			if !strings.Contains(err.Error(), tt.wantMsg) {
+				t.Fatalf("ParseNotify() error = %v, want %q message", err, tt.wantMsg)
+			}
+		})
+	}
+}
+
+func TestParseRefundNotifyMissingMchID(t *testing.T) {
+	env := newMockWechatEnv(t)
+	req := env.notifyRequest("REFUND.SUCCESS", mustJSON(t, map[string]any{
+		"out_trade_no": "ORD-RN-1", "out_refund_no": "REF-RN-1", "refund_status": "SUCCESS",
+	}))
+
+	_, err := env.provider.ParseRefundNotify(t.Context(), req)
+	if !errors.Is(err, paymgr.ErrInvalidNotify) {
+		t.Fatalf("ParseRefundNotify() error = %v, want wrapped ErrInvalidNotify", err)
+	}
+	if !strings.Contains(err.Error(), "missing mchid") {
+		t.Fatalf("ParseRefundNotify() error = %v, want missing mchid message", err)
+	}
+}
+
+func TestParseNotifyNilRequest(t *testing.T) {
+	env := newMockWechatEnv(t)
+
+	if _, err := env.provider.ParseNotify(t.Context(), nil); !errors.Is(err, paymgr.ErrInvalidNotify) {
+		t.Fatalf("ParseNotify(nil) error = %v, want ErrInvalidNotify", err)
+	}
+	nilBody := httptest.NewRequest(http.MethodPost, "/notify", nil)
+	nilBody.Body = nil
+	if _, err := env.provider.ParseNotify(t.Context(), nilBody); !errors.Is(err, paymgr.ErrInvalidNotify) {
+		t.Fatalf("ParseNotify(nil body) error = %v, want ErrInvalidNotify", err)
+	}
+	if _, err := env.provider.ParseRefundNotify(t.Context(), nil); !errors.Is(err, paymgr.ErrInvalidNotify) {
+		t.Fatalf("ParseRefundNotify(nil) error = %v, want ErrInvalidNotify", err)
+	}
+}
+
+func TestParseNotifyOversizedBody(t *testing.T) {
+	env := newMockWechatEnv(t)
+	req := httptest.NewRequest(http.MethodPost, "/notify", bytes.NewReader(bytes.Repeat([]byte("a"), 1<<20+1)))
+
+	if _, err := env.provider.ParseNotify(t.Context(), req); !errors.Is(err, paymgr.ErrInvalidNotify) {
+		t.Fatalf("ParseNotify(oversized) error = %v, want ErrInvalidNotify", err)
+	}
+}
+
 // --- Channel / ACKNotify ---
 
 func TestChannel(t *testing.T) {

@@ -21,6 +21,7 @@ import (
 	"github.com/wechatpay-apiv3/wechatpay-go/core"
 	"github.com/wechatpay-apiv3/wechatpay-go/core/auth"
 	"github.com/wechatpay-apiv3/wechatpay-go/core/auth/verifiers"
+	"github.com/wechatpay-apiv3/wechatpay-go/core/downloader"
 	"github.com/wechatpay-apiv3/wechatpay-go/core/notify"
 	"github.com/wechatpay-apiv3/wechatpay-go/core/option"
 	"github.com/wechatpay-apiv3/wechatpay-go/services/payments"
@@ -334,8 +335,9 @@ func NewProviderWithConfig(ctx context.Context, cfg *Config) (*Provider, error) 
 // buildAuthCipher 按配置选择验签模式，返回 Client 初始化选项与回调验签器。
 //
 // 公钥模式使用 option.WithWechatPayPublicKeyAuthCipher + NewSHA256WithRSAPubkeyVerifier；
-// 平台证书模式使用 option.WithWechatPayAutoAuthCipher（自动下载并轮转平台证书）
-// + NewSHA256WithRSAVerifier。
+// 平台证书模式使用 option.WithWechatPayAutoAuthCipher（自动下载并轮转平台证书），
+// 回调验签器复用其注册的证书下载器的动态证书源，与 API 应答验签共享同一来源，
+// 平台证书轮换后新序列号证书无需重建 Provider 即可生效。
 func buildAuthCipher(cfg *Config, privateKey *rsa.PrivateKey) (core.ClientOption, auth.Verifier, error) {
 	if cfg.usePublicKey() {
 		publicKey, err := resolvePublicKey(cfg)
@@ -352,17 +354,18 @@ func buildAuthCipher(cfg *Config, privateKey *rsa.PrivateKey) (core.ClientOption
 		return opt, verifiers.NewSHA256WithRSAPubkeyVerifier(cfg.WechatPayPublicKeyID, *publicKey), nil
 	}
 
-	wechatPayCert, err := resolvePlatformCertificate(cfg)
-	if err != nil {
+	// 本地平台证书仅做配置解析校验，不作为验签依据：启动时快照无法覆盖
+	// 微信轮换后的新序列号证书，会导致轮换后回调验签持续失败。
+	if _, err := resolvePlatformCertificate(cfg); err != nil {
 		return nil, nil, fmt.Errorf("wechat: load platform cert: %w", err)
 	}
-	certificateVisitor := core.NewCertificateMapWithList([]*x509.Certificate{wechatPayCert})
 	opt := option.WithWechatPayAutoAuthCipher(
 		cfg.MchID,
 		cfg.MchCertSerialNumber,
 		privateKey,
 		cfg.MchAPIv3Key,
 	)
+	certificateVisitor := downloader.MgrInstance().GetCertificateVisitor(cfg.MchID)
 	return opt, verifiers.NewSHA256WithRSAVerifier(certificateVisitor), nil
 }
 
@@ -664,6 +667,9 @@ func (p *Provider) QueryRefund(ctx context.Context, req *paymgr.QueryRefundReque
 	return resp, nil
 }
 
+// maxNotifyBytes 限制单次通知请求体读取上限，防止异常请求耗尽内存。
+const maxNotifyBytes = 1 << 20 // 1 MiB
+
 // ParseNotify 解析异步通知
 //
 // 回调通知的 Transaction 结构与支付方式无关（APP/JSAPI/Native 共用同一格式），
@@ -672,6 +678,10 @@ func (p *Provider) ParseNotify(ctx context.Context, r *http.Request) (*paymgr.No
 	if p.notifyHandler == nil {
 		return nil, fmt.Errorf("wechat: notify handler not initialized")
 	}
+	if r == nil || r.Body == nil {
+		return nil, fmt.Errorf("%w: nil request", paymgr.ErrInvalidNotify)
+	}
+	r.Body = http.MaxBytesReader(nil, r.Body, maxNotifyBytes)
 
 	// 解析并验签回调通知，解密后反序列化为 payments.Transaction
 	var transaction payments.Transaction
@@ -685,10 +695,14 @@ func (p *Provider) ParseNotify(ctx context.Context, r *http.Request) (*paymgr.No
 	if !strings.HasPrefix(notifyReq.EventType, "TRANSACTION.") {
 		return nil, fmt.Errorf("%w: unexpected event_type %q for payment notify", paymgr.ErrInvalidNotify, notifyReq.EventType)
 	}
-	if mchID := derefString(transaction.Mchid); mchID != "" && mchID != p.cfg.MchID {
+	if mchID := derefString(transaction.Mchid); mchID == "" {
+		return nil, fmt.Errorf("%w: missing mchid", paymgr.ErrInvalidNotify)
+	} else if mchID != p.cfg.MchID {
 		return nil, fmt.Errorf("%w: mchid mismatch, got %q", paymgr.ErrInvalidNotify, mchID)
 	}
-	if appID := derefString(transaction.Appid); appID != "" && appID != p.cfg.AppID {
+	if appID := derefString(transaction.Appid); appID == "" {
+		return nil, fmt.Errorf("%w: missing appid", paymgr.ErrInvalidNotify)
+	} else if appID != p.cfg.AppID {
 		return nil, fmt.Errorf("%w: appid mismatch, got %q", paymgr.ErrInvalidNotify, appID)
 	}
 
@@ -752,6 +766,10 @@ func (p *Provider) ParseRefundNotify(ctx context.Context, r *http.Request) (*pay
 	if p.notifyHandler == nil {
 		return nil, fmt.Errorf("wechat: notify handler not initialized")
 	}
+	if r == nil || r.Body == nil {
+		return nil, fmt.Errorf("%w: nil request", paymgr.ErrInvalidNotify)
+	}
+	r.Body = http.MaxBytesReader(nil, r.Body, maxNotifyBytes)
 
 	var res refundNotifyResource
 	notifyReq, err := p.notifyHandler.ParseNotifyRequest(ctx, r, &res)
@@ -763,7 +781,10 @@ func (p *Provider) ParseRefundNotify(ctx context.Context, r *http.Request) (*pay
 	if !strings.HasPrefix(notifyReq.EventType, "REFUND.") {
 		return nil, fmt.Errorf("%w: unexpected event_type %q for refund notify", paymgr.ErrInvalidNotify, notifyReq.EventType)
 	}
-	if res.Mchid != "" && res.Mchid != p.cfg.MchID {
+	if res.Mchid == "" {
+		return nil, fmt.Errorf("%w: missing mchid", paymgr.ErrInvalidNotify)
+	}
+	if res.Mchid != p.cfg.MchID {
 		return nil, fmt.Errorf("%w: mchid mismatch, got %q", paymgr.ErrInvalidNotify, res.Mchid)
 	}
 

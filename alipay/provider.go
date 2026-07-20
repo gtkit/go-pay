@@ -2,6 +2,7 @@ package alipay
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -464,12 +465,16 @@ func (p *Provider) QueryOrder(ctx context.Context, req *paymgr.QueryOrderRequest
 
 	// 金额转换：元 -> 分
 	if result.TotalAmount != "" {
-		resp.TotalAmount = yuanToCent(result.TotalAmount)
+		cent, err := yuanToCent(result.TotalAmount)
+		if err != nil {
+			return nil, fmt.Errorf("alipay: parse total_amount %q: %v", result.TotalAmount, err)
+		}
+		resp.TotalAmount = cent
 	}
 
 	// 支付时间解析
 	if result.SendPayDate != "" {
-		if t, err := time.Parse("2006-01-02 15:04:05", result.SendPayDate); err == nil {
+		if t, err := parseCNTime(result.SendPayDate); err == nil {
 			resp.PaidAt = t
 		}
 	}
@@ -594,23 +599,38 @@ func (p *Provider) QueryRefund(ctx context.Context, req *paymgr.QueryRefundReque
 		RefundStatus:  mapAlipayRefundStatus(result.RefundStatus),
 	}
 	if result.RefundAmount != "" {
-		resp.RefundAmount = yuanToCent(result.RefundAmount)
+		cent, err := yuanToCent(result.RefundAmount)
+		if err != nil {
+			return nil, fmt.Errorf("alipay: parse refund_amount %q: %v", result.RefundAmount, err)
+		}
+		resp.RefundAmount = cent
 	}
 	if result.TotalAmount != "" {
-		resp.TotalAmount = yuanToCent(result.TotalAmount)
+		cent, err := yuanToCent(result.TotalAmount)
+		if err != nil {
+			return nil, fmt.Errorf("alipay: parse total_amount %q: %v", result.TotalAmount, err)
+		}
+		resp.TotalAmount = cent
 	}
 	if result.GMTRefundPay != "" {
-		if t, err := time.Parse("2006-01-02 15:04:05", result.GMTRefundPay); err == nil {
+		if t, err := parseCNTime(result.GMTRefundPay); err == nil {
 			resp.RefundedAt = t
 		}
 	}
 	return resp, nil
 }
 
+// maxNotifyBytes 限制单次通知请求体读取上限，防止异常请求耗尽内存。
+const maxNotifyBytes = 1 << 20 // 1 MiB
+
 // ParseNotify 解析异步通知.
 //
 // smartwalle/alipay 的 DecodeNotification 内部已完成验签。
 func (p *Provider) ParseNotify(ctx context.Context, r *http.Request) (*paymgr.NotifyResult, error) {
+	if r == nil || r.Body == nil {
+		return nil, fmt.Errorf("%w: nil request", paymgr.ErrInvalidNotify)
+	}
+	r.Body = http.MaxBytesReader(nil, r.Body, maxNotifyBytes)
 	if err := r.ParseForm(); err != nil {
 		return nil, fmt.Errorf("%w: parse form: %v", paymgr.ErrInvalidNotify, err)
 	}
@@ -623,7 +643,11 @@ func (p *Provider) ParseNotify(ctx context.Context, r *http.Request) (*paymgr.No
 
 	// 验签只证明通知出自支付宝；同一商户主体下多应用复用公钥时，
 	// 还需核对 app_id 防止其它应用的通知被错误接受。
-	if noti.AppId != "" && noti.AppId != p.cfg.AppID {
+	// app_id 为通知必返字段，缺失视为非法通知拒绝。
+	if noti.AppId == "" {
+		return nil, fmt.Errorf("%w: missing app_id", paymgr.ErrInvalidNotify)
+	}
+	if noti.AppId != p.cfg.AppID {
 		return nil, fmt.Errorf("%w: app_id mismatch, got %q", paymgr.ErrInvalidNotify, noti.AppId)
 	}
 
@@ -646,12 +670,16 @@ func (p *Provider) ParseNotify(ctx context.Context, r *http.Request) (*paymgr.No
 
 	// 金额
 	if noti.TotalAmount != "" {
-		result.TotalAmount = yuanToCent(noti.TotalAmount)
+		cent, err := yuanToCent(noti.TotalAmount)
+		if err != nil {
+			return nil, fmt.Errorf("%w: parse total_amount %q: %v", paymgr.ErrInvalidNotify, noti.TotalAmount, err)
+		}
+		result.TotalAmount = cent
 	}
 
 	// 支付时间
 	if noti.GmtPayment != "" {
-		if t, err := time.Parse("2006-01-02 15:04:05", noti.GmtPayment); err == nil {
+		if t, err := parseCNTime(noti.GmtPayment); err == nil {
 			result.PaidAt = t
 		}
 	}
@@ -760,13 +788,16 @@ func centToYuan(cent int64) string {
 	return fmt.Sprintf("%s%d.%02d", sign, abs/100, abs%100)
 }
 
-// yuanToCent 元转分.
-func yuanToCent(yuan string) int64 {
+// yuanToCent 元转分。
+//
+// 金额是回调与查询结果的资金核验依据，非法格式、超过两位小数或溢出
+// MUST 返回错误，不得静默归零；空串视为字段未返回，返回 0 且无错误。
+func yuanToCent(yuan string) (int64, error) {
 	const maxInt64 = int64(^uint64(0) >> 1)
 
 	s := strings.TrimSpace(yuan)
 	if s == "" {
-		return 0
+		return 0, nil
 	}
 
 	negative := false
@@ -778,12 +809,12 @@ func yuanToCent(yuan string) int64 {
 		s = s[1:]
 	}
 	if s == "" {
-		return 0
+		return 0, errors.New("not a valid decimal")
 	}
 
 	parts := strings.SplitN(s, ".", 3)
 	if len(parts) > 2 {
-		return 0
+		return 0, errors.New("not a valid decimal")
 	}
 
 	wholePart := parts[0]
@@ -799,29 +830,42 @@ func yuanToCent(yuan string) int64 {
 			fractionPart = "00"
 		case len(fractionPart) == 1:
 			fractionPart += "0"
-		case len(fractionPart) >= 2:
+		case len(fractionPart) > 2:
+			// 支付宝金额最多两位小数；第三位起全零可无损收窄，否则截断有损，视为非法。
+			if strings.Trim(fractionPart[2:], "0") != "" {
+				return 0, errors.New("more than 2 decimal places")
+			}
 			fractionPart = fractionPart[:2]
 		}
 	}
 
 	whole, err := strconv.ParseInt(wholePart, 10, 64)
 	if err != nil || whole < 0 {
-		return 0
+		return 0, errors.New("not a valid decimal")
 	}
 	fraction, err := strconv.ParseInt(fractionPart, 10, 64)
 	if err != nil || fraction < 0 {
-		return 0
+		return 0, errors.New("not a valid decimal")
 	}
 
 	if whole > (maxInt64-fraction)/100 {
-		return 0
+		return 0, errors.New("overflows int64 cents")
 	}
 
 	total := whole*100 + fraction
 	if negative {
-		return -total
+		return -total, nil
 	}
-	return total
+	return total, nil
+}
+
+// cnLocation 支付宝时间字段的时区。支付宝返回的时间为北京时间且不带时区
+// 标识，必须显式按 UTC+8 解析，避免 time.Parse 按 UTC 解释产生 8 小时偏差。
+var cnLocation = time.FixedZone("CST", 8*60*60)
+
+// parseCNTime 解析支付宝无时区时间字符串（北京时间钟面值）。
+func parseCNTime(s string) (time.Time, error) {
+	return time.ParseInLocation("2006-01-02 15:04:05", s, cnLocation)
 }
 
 func encodePassbackParams(metadata map[string]string) string {

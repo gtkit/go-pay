@@ -141,12 +141,16 @@ func (p *Provider) QueryOrder(ctx context.Context, req *paymgr.QueryOrderRequest
 		return nil, err
 	}
 
+	totalFee, err := amountField(result, "total_fee")
+	if err != nil {
+		return nil, fmt.Errorf("wechat/v2: query order: %v", err)
+	}
 	return &paymgr.QueryOrderResponse{
 		Channel:       paymgr.ChannelWechatV2,
 		OutTradeNo:    result["out_trade_no"],
 		TransactionID: result["transaction_id"],
 		TradeStatus:   mapTradeState(result["trade_state"]),
-		TotalAmount:   parseInt64(result["total_fee"]),
+		TotalAmount:   totalFee,
 		PaidAt:        parseV2Time(result["time_end"]),
 		BuyerID:       result["openid"],
 	}, nil
@@ -194,11 +198,15 @@ func (p *Provider) Refund(ctx context.Context, req *paymgr.RefundRequest) (*paym
 		return nil, err
 	}
 
+	refundFee, err := amountField(result, "refund_fee")
+	if err != nil {
+		return nil, fmt.Errorf("wechat/v2: refund: %v", err)
+	}
 	return &paymgr.RefundResponse{
 		Channel:      paymgr.ChannelWechatV2,
 		OutRefundNo:  result["out_refund_no"],
 		RefundID:     result["refund_id"],
-		RefundAmount: parseInt64(result["refund_fee"]),
+		RefundAmount: refundFee,
 	}, nil
 }
 
@@ -224,6 +232,14 @@ func (p *Provider) QueryRefund(ctx context.Context, req *paymgr.QueryRefundReque
 	if !ok {
 		return nil, fmt.Errorf("%w: refund %q not found in refundquery response", paymgr.ErrOrderNotFound, req.OutRefundNo)
 	}
+	refundFee, err := amountField(result, "refund_fee_"+idx)
+	if err != nil {
+		return nil, fmt.Errorf("wechat/v2: query refund: %v", err)
+	}
+	totalFee, err := amountField(result, "total_fee")
+	if err != nil {
+		return nil, fmt.Errorf("wechat/v2: query refund: %v", err)
+	}
 	return &paymgr.QueryRefundResponse{
 		Channel:       paymgr.ChannelWechatV2,
 		OutTradeNo:    result["out_trade_no"],
@@ -231,8 +247,8 @@ func (p *Provider) QueryRefund(ctx context.Context, req *paymgr.QueryRefundReque
 		OutRefundNo:   req.OutRefundNo,
 		RefundID:      result["refund_id_"+idx],
 		RefundStatus:  mapRefundStatus(result["refund_status_"+idx]),
-		RefundAmount:  parseInt64(result["refund_fee_"+idx]),
-		TotalAmount:   parseInt64(result["total_fee"]),
+		RefundAmount:  refundFee,
+		TotalAmount:   totalFee,
 	}, nil
 }
 
@@ -261,12 +277,16 @@ func (p *Provider) ParseNotify(_ context.Context, r *http.Request) (*paymgr.Noti
 		status = paymgr.TradeStatusPaid
 	}
 
+	totalFee, err := amountField(m, "total_fee")
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", paymgr.ErrInvalidNotify, err)
+	}
 	result := &paymgr.NotifyResult{
 		Channel:       paymgr.ChannelWechatV2,
 		OutTradeNo:    m["out_trade_no"],
 		TransactionID: m["transaction_id"],
 		TradeStatus:   status,
-		TotalAmount:   parseInt64(m["total_fee"]),
+		TotalAmount:   totalFee,
 		PaidAt:        parseV2Time(m["time_end"]),
 		BuyerID:       m["openid"],
 	}
@@ -290,12 +310,21 @@ func (p *Provider) ParseNotify(_ context.Context, r *http.Request) (*paymgr.Noti
 // checkNotifyIdentity 比对通知报文的 appid / mch_id 与配置。
 //
 // 同一商户号常绑定多个应用且共用同一 v2 API 密钥，验签无法区分应用，
-// 必须核对身份字段防止其它应用的通知被错误接受（字段缺失时跳过比对）。
+// 必须核对身份字段防止其它应用的通知被错误接受；appid 与 mch_id 为
+// 通知必返字段，缺失视为非法通知拒绝。
 func (p *Provider) checkNotifyIdentity(m map[string]string) error {
-	if appID := m["appid"]; appID != "" && appID != p.cfg.AppID {
+	appID := m["appid"]
+	if appID == "" {
+		return fmt.Errorf("%w: missing appid", paymgr.ErrInvalidNotify)
+	}
+	if appID != p.cfg.AppID {
 		return fmt.Errorf("%w: appid mismatch, got %q", paymgr.ErrInvalidNotify, appID)
 	}
-	if mchID := m["mch_id"]; mchID != "" && mchID != p.cfg.MchID {
+	mchID := m["mch_id"]
+	if mchID == "" {
+		return fmt.Errorf("%w: missing mch_id", paymgr.ErrInvalidNotify)
+	}
+	if mchID != p.cfg.MchID {
 		return fmt.Errorf("%w: mch_id mismatch, got %q", paymgr.ErrInvalidNotify, mchID)
 	}
 	return nil
@@ -332,6 +361,14 @@ func (p *Provider) ParseRefundNotify(_ context.Context, r *http.Request) (*paymg
 		return nil, fmt.Errorf("%w: %v", paymgr.ErrInvalidNotify, err)
 	}
 
+	refundFee, err := amountField(info, "refund_fee")
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", paymgr.ErrInvalidNotify, err)
+	}
+	totalFee, err := amountField(info, "total_fee")
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", paymgr.ErrInvalidNotify, err)
+	}
 	return &paymgr.RefundNotifyResult{
 		Channel:             paymgr.ChannelWechatV2,
 		OutTradeNo:          info["out_trade_no"],
@@ -339,8 +376,8 @@ func (p *Provider) ParseRefundNotify(_ context.Context, r *http.Request) (*paymg
 		OutRefundNo:         info["out_refund_no"],
 		RefundID:            info["refund_id"],
 		RefundStatus:        mapRefundStatus(info["refund_status"]),
-		RefundAmount:        parseInt64(info["refund_fee"]),
-		TotalAmount:         parseInt64(info["total_fee"]),
+		RefundAmount:        refundFee,
+		TotalAmount:         totalFee,
 		RefundedAt:          parseV2Time(info["success_time"]),
 		UserReceivedAccount: info["refund_recv_accout"],
 	}, nil
@@ -408,9 +445,14 @@ func jsonString(v any) (string, error) {
 }
 
 // readNotify 读取并解析异步通知请求体为参数表。
+//
+// 请求体超过 maxResponseBytes 时报错拒绝（而非静默截断），nil 请求返回错误不 panic。
 func readNotify(r *http.Request) (map[string]string, error) {
+	if r == nil || r.Body == nil {
+		return nil, fmt.Errorf("%w: nil request", paymgr.ErrInvalidNotify)
+	}
 	defer func() { _ = r.Body.Close() }()
-	data, err := io.ReadAll(io.LimitReader(r.Body, maxResponseBytes))
+	data, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, maxResponseBytes))
 	if err != nil {
 		return nil, fmt.Errorf("%w: read body: %v", paymgr.ErrInvalidNotify, err)
 	}
@@ -445,10 +487,18 @@ func findRefundIndex(m map[string]string, outRefundNo string) (idx string, ok bo
 	return "", false
 }
 
-// parseInt64 将字符串解析为 int64，非法时返回 0。
-func parseInt64(s string) int64 {
-	n, _ := strconv.ParseInt(s, 10, 64)
-	return n
+// amountField 解析报文中的金额字段（单位分）。空串视为字段未返回，返回 0；
+// 非空且无法解析为 int64 时返回带字段名的错误，不静默归零——金额是资金核验依据。
+func amountField(m map[string]string, key string) (int64, error) {
+	s := m[key]
+	if s == "" {
+		return 0, nil
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s %q", key, s)
+	}
+	return n, nil
 }
 
 // mapTradeType 将统一交易类型映射为 v2 的 trade_type。

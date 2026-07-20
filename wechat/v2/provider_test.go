@@ -363,7 +363,7 @@ func TestParseNotifyFallbackMD5UnderHMACConfig(t *testing.T) {
 	}
 
 	params := map[string]string{
-		"appid": testAppID, "return_code": "SUCCESS", "result_code": "SUCCESS",
+		"appid": testAppID, "mch_id": "10000100", "return_code": "SUCCESS", "result_code": "SUCCESS",
 		"out_trade_no": "ORD-1", "transaction_id": "42000", "total_fee": "100",
 	}
 	params["sign"] = sign(params, officialKey, SignTypeMD5) // 通知用 MD5 签
@@ -376,6 +376,91 @@ func TestParseNotifyFallbackMD5UnderHMACConfig(t *testing.T) {
 	}
 	if got.TradeStatus != paymgr.TradeStatusPaid {
 		t.Fatalf("TradeStatus = %q, want paid", got.TradeStatus)
+	}
+}
+
+func TestParseNotifyMissingIdentity(t *testing.T) {
+	tests := []struct {
+		name    string
+		params  map[string]string
+		wantMsg string
+	}{
+		{
+			name: "missing_appid",
+			params: map[string]string{
+				"mch_id": "10000100", "return_code": "SUCCESS", "result_code": "SUCCESS",
+				"out_trade_no": "ORD-1", "total_fee": "100",
+			},
+			wantMsg: "missing appid",
+		},
+		{
+			name: "missing_mch_id",
+			params: map[string]string{
+				"appid": testAppID, "return_code": "SUCCESS", "result_code": "SUCCESS",
+				"out_trade_no": "ORD-1", "total_fee": "100",
+			},
+			wantMsg: "missing mch_id",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.params["sign"] = sign(tt.params, officialKey, SignTypeMD5)
+			data, _ := encodeXML(tt.params)
+			p := newServerProvider(t, nil)
+
+			r := httptest.NewRequest(http.MethodPost, "/notify", bytes.NewReader(data))
+			_, err := p.ParseNotify(t.Context(), r)
+			if !errors.Is(err, paymgr.ErrInvalidNotify) {
+				t.Fatalf("ParseNotify() error = %v, want wrapped ErrInvalidNotify", err)
+			}
+			if !strings.Contains(err.Error(), tt.wantMsg) {
+				t.Fatalf("ParseNotify() error = %v, want %q message", err, tt.wantMsg)
+			}
+		})
+	}
+}
+
+func TestParseNotifyInvalidTotalFee(t *testing.T) {
+	params := map[string]string{
+		"appid": testAppID, "mch_id": "10000100", "return_code": "SUCCESS", "result_code": "SUCCESS",
+		"out_trade_no": "ORD-1", "total_fee": "abc",
+	}
+	params["sign"] = sign(params, officialKey, SignTypeMD5)
+	data, _ := encodeXML(params)
+	p := newServerProvider(t, nil)
+
+	r := httptest.NewRequest(http.MethodPost, "/notify", bytes.NewReader(data))
+	_, err := p.ParseNotify(t.Context(), r)
+	if !errors.Is(err, paymgr.ErrInvalidNotify) {
+		t.Fatalf("ParseNotify() error = %v, want wrapped ErrInvalidNotify", err)
+	}
+	if !strings.Contains(err.Error(), "total_fee") {
+		t.Fatalf("ParseNotify() error = %v, want total_fee message", err)
+	}
+}
+
+func TestParseNotifyNilRequest(t *testing.T) {
+	p := newServerProvider(t, nil)
+
+	if _, err := p.ParseNotify(t.Context(), nil); !errors.Is(err, paymgr.ErrInvalidNotify) {
+		t.Fatalf("ParseNotify(nil) error = %v, want ErrInvalidNotify", err)
+	}
+	nilBody := httptest.NewRequest(http.MethodPost, "/notify", nil)
+	nilBody.Body = nil
+	if _, err := p.ParseNotify(t.Context(), nilBody); !errors.Is(err, paymgr.ErrInvalidNotify) {
+		t.Fatalf("ParseNotify(nil body) error = %v, want ErrInvalidNotify", err)
+	}
+	if _, err := p.ParseRefundNotify(t.Context(), nil); !errors.Is(err, paymgr.ErrInvalidNotify) {
+		t.Fatalf("ParseRefundNotify(nil) error = %v, want ErrInvalidNotify", err)
+	}
+}
+
+func TestParseNotifyOversizedBody(t *testing.T) {
+	p := newServerProvider(t, nil)
+	r := httptest.NewRequest(http.MethodPost, "/notify", bytes.NewReader(bytes.Repeat([]byte("a"), 1<<20+1)))
+
+	if _, err := p.ParseNotify(t.Context(), r); !errors.Is(err, paymgr.ErrInvalidNotify) {
+		t.Fatalf("ParseNotify(oversized) error = %v, want ErrInvalidNotify", err)
 	}
 }
 

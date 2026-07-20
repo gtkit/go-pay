@@ -410,7 +410,7 @@ func TestQueryOrderGateway(t *testing.T) {
 				TransactionID: "2026061122001400001234500001",
 				TradeStatus:   paymgr.TradeStatusPaid,
 				TotalAmount:   1234,
-				PaidAt:        time.Date(2026, 6, 11, 10, 0, 0, 0, time.UTC),
+				PaidAt:        time.Date(2026, 6, 11, 10, 0, 0, 0, cnLocation),
 				BuyerID:       "2088102177846880",
 			},
 			wantBizContains: `"out_trade_no":"ORD-Q-1"`,
@@ -710,7 +710,7 @@ func TestQueryRefundGateway(t *testing.T) {
 				RefundStatus:  paymgr.RefundStatusSuccess,
 				RefundAmount:  100,
 				TotalAmount:   1234,
-				RefundedAt:    time.Date(2026, 6, 11, 10, 0, 0, 0, time.UTC),
+				RefundedAt:    time.Date(2026, 6, 11, 10, 0, 0, 0, cnLocation),
 			},
 			wantBizContains: `"out_trade_no":"ORD-QR-1"`,
 		},
@@ -849,7 +849,7 @@ func TestParseNotify(t *testing.T) {
 				if result.TotalAmount != 1234 {
 					t.Fatalf("TotalAmount = %d, want 1234", result.TotalAmount)
 				}
-				if want := time.Date(2026, 6, 11, 10, 0, 0, 0, time.UTC); !result.PaidAt.Equal(want) {
+				if want := time.Date(2026, 6, 11, 10, 0, 0, 0, cnLocation); !result.PaidAt.Equal(want) {
 					t.Fatalf("PaidAt = %v, want %v", result.PaidAt, want)
 				}
 				if result.BuyerID != "2088102177846880" {
@@ -916,6 +916,26 @@ func TestParseNotify(t *testing.T) {
 			},
 			wantErr: paymgr.ErrInvalidSign,
 		},
+		{
+			name: "missing_app_id",
+			fields: map[string]string{
+				"out_trade_no": "ORD-N-6",
+				"trade_no":     "T6",
+				"trade_status": "TRADE_SUCCESS",
+			},
+			wantErr: paymgr.ErrInvalidNotify,
+		},
+		{
+			name: "invalid_total_amount",
+			fields: map[string]string{
+				"app_id":       testGatewayAppID,
+				"out_trade_no": "ORD-N-7",
+				"trade_no":     "T7",
+				"trade_status": "TRADE_SUCCESS",
+				"total_amount": "12.3.4",
+			},
+			wantErr: paymgr.ErrInvalidNotify,
+		},
 	}
 
 	for _, tt := range tests {
@@ -954,6 +974,29 @@ func TestParseNotifyBadForm(t *testing.T) {
 	_, err := gt.provider.ParseNotify(t.Context(), notifyRequest(t, "a=%zz"))
 	if !errors.Is(err, paymgr.ErrInvalidNotify) {
 		t.Fatalf("ParseNotify() error = %v, want ErrInvalidNotify", err)
+	}
+}
+
+func TestParseNotifyNilRequest(t *testing.T) {
+	gt := newGatewayTest(t)
+
+	if _, err := gt.provider.ParseNotify(t.Context(), nil); !errors.Is(err, paymgr.ErrInvalidNotify) {
+		t.Fatalf("ParseNotify(nil) error = %v, want ErrInvalidNotify", err)
+	}
+	nilBody := notifyRequest(t, "")
+	nilBody.Body = nil
+	if _, err := gt.provider.ParseNotify(t.Context(), nilBody); !errors.Is(err, paymgr.ErrInvalidNotify) {
+		t.Fatalf("ParseNotify(nil body) error = %v, want ErrInvalidNotify", err)
+	}
+}
+
+func TestParseNotifyOversizedBody(t *testing.T) {
+	gt := newGatewayTest(t)
+
+	body := "out_trade_no=" + strings.Repeat("a", 1<<20)
+	_, err := gt.provider.ParseNotify(t.Context(), notifyRequest(t, body))
+	if !errors.Is(err, paymgr.ErrInvalidNotify) {
+		t.Fatalf("ParseNotify(oversized) error = %v, want ErrInvalidNotify", err)
 	}
 }
 
