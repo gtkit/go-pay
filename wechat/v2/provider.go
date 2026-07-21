@@ -396,6 +396,22 @@ func (p *Provider) ParseRefundNotify(_ context.Context, r *http.Request) (*paymg
 	if err != nil {
 		return nil, fmt.Errorf("%w: parse success_time: %v", paymgr.ErrInvalidNotify, err)
 	}
+
+	// 解密成功不代表报文完整：退款单定位字段与正金额缺一不可，
+	// 缺失说明报文异常，不得作为退款入账依据。
+	if info["out_trade_no"] == "" {
+		return nil, fmt.Errorf("%w: missing out_trade_no", paymgr.ErrInvalidNotify)
+	}
+	if info["out_refund_no"] == "" {
+		return nil, fmt.Errorf("%w: missing out_refund_no", paymgr.ErrInvalidNotify)
+	}
+	if info["refund_status"] == "" {
+		return nil, fmt.Errorf("%w: missing refund_status", paymgr.ErrInvalidNotify)
+	}
+	if refundFee <= 0 {
+		return nil, fmt.Errorf("%w: missing or non-positive refund_fee", paymgr.ErrInvalidNotify)
+	}
+
 	return &paymgr.RefundNotifyResult{
 		Channel:             paymgr.ChannelWechatV2,
 		OutTradeNo:          info["out_trade_no"],

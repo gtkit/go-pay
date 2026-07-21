@@ -1,3 +1,12 @@
+// Package alipay 实现支付宝渠道的统一支付接口。
+//
+// 它以 paymgr.ChannelAlipay 渠道实现 paymgr.Provider，覆盖统一下单
+// （APP / 手机网站 / 电脑网站支付）、订单查询、关单、退款、退款查询
+// 与异步通知解析。支持证书模式与普通公钥模式，底层基于
+// github.com/smartwalle/alipay/v3。
+//
+// 注意：支付宝没有独立的退款通知端点，退款结果经支付通知端点回调，
+// 使用 ParseNotify 并检查 TradeStatus == paymgr.TradeStatusRefunded 识别。
 package alipay
 
 import (

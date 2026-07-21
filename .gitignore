@@ -1,23 +1,4 @@
-.idea/
-.Ds_Store
-
-# Harness: 本地工具与 Agent 运行产物
-.openspec-auto-backup/
-.openspec-auto/
-.vscode/
-.DS_Store
-*.log
-.harness/
-.claude/
-.codex/
-.agents/
-openspec/
-AGENTS.md
-CLAUDE.md
-tools/openspec/
-coverage.out
-
-# 安全基线: 环境变量与密钥文件禁止入库
+# 环境变量与密钥文件
 .env
 .env.*
 !.env.example
@@ -26,12 +7,15 @@ coverage.out
 secrets.*
 credentials.*
 
+# OS / IDE 产物
+.DS_Store
+.idea/
+.vscode/
+
 # 构建与测试产物
 bin/
 dist/
 build/
 coverage/
-findings.md
-progress.md
-task_plan.md
-tools/
+coverage.out
+*.log

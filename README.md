@@ -241,7 +241,7 @@ provider, err := wechat.NewProvider(
 | `MchCertSerialNumber` | 是 | 商户证书序列号 |
 | `MchAPIv3Key` | 是 | APIv3 密钥，主要用于敏感信息解密和回调解密，**必须正好 32 字节** |
 | 商户私钥 | 三选一 | 路径 / PEM 文本 / `*rsa.PrivateKey` |
-| 平台证书 **或** 公钥 | 二选一模式 | 平台证书：路径 / PEM 文本 / `*x509.Certificate`；公钥：公钥 ID + 路径 / PEM 文本 / `*rsa.PublicKey` |
+| 平台证书 **或** 公钥 | 至少其一 | 平台证书：路径 / PEM 文本 / `*x509.Certificate`；公钥：公钥 ID + 路径 / PEM 文本 / `*rsa.PublicKey`。**同时配置两者**即启用灰度迁移期回调组合验签（见 6.1 说明） |
 
 ### 6.3 配置文件映射示例
 
@@ -1188,7 +1188,7 @@ if errors.As(err, &chErr) {
 
 可以直接参考项目里的示例：
 
-- [example/main.go](/Users/xiaozhaofu/go/src/go-pay/example/main.go)
+- [example/main.go](example/main.go)
 
 这个示例展示了：
 
@@ -1354,3 +1354,7 @@ resp, err := mgr.UnifiedOrder(ctx, ChannelUnionPay, req)
 ### 16.3 边界说明
 
 `aggregate` 聚合扫码包只编排内置的微信/支付宝渠道（聚合码是两者特有的场景），自定义渠道经 `paymgr.Manager` 的全部能力可用，但不参与 `aggregate` 的渠道决策。
+
+## 许可证
+
+本项目基于 [MIT License](LICENSE) 开源。

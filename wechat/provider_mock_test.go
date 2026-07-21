@@ -869,6 +869,68 @@ func TestParseNotifyMissingIdentity(t *testing.T) {
 	}
 }
 
+func TestParseRefundNotifyFieldValidation(t *testing.T) {
+	env := newMockWechatEnv(t)
+
+	base := func() map[string]any {
+		return map[string]any{
+			"mchid":          env.provider.cfg.MchID,
+			"out_trade_no":   "ORD-RN-1",
+			"transaction_id": "TX-RN-1",
+			"out_refund_no":  "REF-RN-1",
+			"refund_id":      "WX-REFUND-RN-1",
+			"refund_status":  "SUCCESS",
+			"amount":         map[string]any{"total": 100, "refund": 50},
+		}
+	}
+	tests := []struct {
+		name    string
+		mutate  func(map[string]any)
+		wantMsg string
+	}{
+		{
+			name:    "missing_out_trade_no",
+			mutate:  func(m map[string]any) { delete(m, "out_trade_no") },
+			wantMsg: "missing out_trade_no",
+		},
+		{
+			name:    "missing_out_refund_no",
+			mutate:  func(m map[string]any) { delete(m, "out_refund_no") },
+			wantMsg: "missing out_refund_no",
+		},
+		{
+			name:    "missing_refund_status",
+			mutate:  func(m map[string]any) { delete(m, "refund_status") },
+			wantMsg: "missing refund_status",
+		},
+		{
+			name:    "missing_amount",
+			mutate:  func(m map[string]any) { delete(m, "amount") },
+			wantMsg: "amount.refund",
+		},
+		{
+			name:    "zero_refund_amount",
+			mutate:  func(m map[string]any) { m["amount"] = map[string]any{"total": 100, "refund": 0} },
+			wantMsg: "amount.refund",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			plaintext := base()
+			tt.mutate(plaintext)
+			req := env.notifyRequest("REFUND.SUCCESS", mustJSON(t, plaintext))
+
+			_, err := env.provider.ParseRefundNotify(t.Context(), req)
+			if !errors.Is(err, paymgr.ErrInvalidNotify) {
+				t.Fatalf("ParseRefundNotify() error = %v, want wrapped ErrInvalidNotify", err)
+			}
+			if !strings.Contains(err.Error(), tt.wantMsg) {
+				t.Fatalf("ParseRefundNotify() error = %v, want %q message", err, tt.wantMsg)
+			}
+		})
+	}
+}
+
 func TestParseRefundNotifyMissingMchID(t *testing.T) {
 	env := newMockWechatEnv(t)
 	req := env.notifyRequest("REFUND.SUCCESS", mustJSON(t, map[string]any{

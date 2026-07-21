@@ -1,3 +1,10 @@
+// Package wechat 实现微信支付 APIv3 渠道的统一支付接口。
+//
+// 它以 paymgr.ChannelWechat 渠道实现 paymgr.Provider，覆盖统一下单
+// （APP / JSAPI / 小程序 / Native / H5）、订单查询、关单、退款、退款查询
+// 与回调通知的验签解密。验签支持平台证书模式（自动下载轮转）与微信支付
+// 公钥模式，两者同时配置时回调按灰度迁移期组合验签；底层基于
+// github.com/wechatpay-apiv3/wechatpay-go。
 package wechat
 
 import (
@@ -841,6 +848,21 @@ func (p *Provider) ParseRefundNotify(ctx context.Context, r *http.Request) (*pay
 	}
 	if res.Mchid != p.cfg.MchID {
 		return nil, fmt.Errorf("%w: mchid mismatch, got %q", paymgr.ErrInvalidNotify, res.Mchid)
+	}
+
+	// 解密成功不代表报文完整：退款单定位字段与正金额缺一不可，
+	// 缺失说明报文异常，不得作为退款入账依据。
+	if res.OutTradeNo == "" {
+		return nil, fmt.Errorf("%w: missing out_trade_no", paymgr.ErrInvalidNotify)
+	}
+	if res.OutRefundNo == "" {
+		return nil, fmt.Errorf("%w: missing out_refund_no", paymgr.ErrInvalidNotify)
+	}
+	if res.RefundStatus == "" {
+		return nil, fmt.Errorf("%w: missing refund_status", paymgr.ErrInvalidNotify)
+	}
+	if res.Amount.Refund <= 0 {
+		return nil, fmt.Errorf("%w: missing or non-positive amount.refund", paymgr.ErrInvalidNotify)
 	}
 
 	result := &paymgr.RefundNotifyResult{

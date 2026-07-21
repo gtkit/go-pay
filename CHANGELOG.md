@@ -15,20 +15,17 @@
 
 ### Fixed
 
-- 时间字段解析失败不再静默置零：三渠道通知中的非法时间返回 `ErrInvalidNotify`，查询/退款响应中的非法时间返回明确错误；此前静默忽略会导致 `PaidAt`/`RefundedAt` 为零值仍被视为成功结果
-
-### Security
-
-- 支付成功通知强制必返字段：三渠道 `ParseNotify` 要求商户订单号存在；交易成功时渠道交易号必须存在、金额必须存在且大于 0（支付宝 `total_amount`、微信 v3 `amount.total`、微信 v2 `total_fee`），缺失或非正返回 `ErrInvalidNotify`，防止异常报文被记为有效支付
-
 - **微信 v3 平台证书轮换后回调验签失败**：平台证书模式下，回调通知验签改为与 API 客户端共享 SDK 证书下载器的动态证书源，不再使用启动时加载的证书快照；微信轮换平台证书后新证书自动生效，无需重启或重建 Provider（公钥模式不受影响）
 - **支付宝时间字段 8 小时偏差**：`gmt_payment`、`send_pay_date`、`gmt_refund_pay` 等无时区时间改按北京时间（UTC+8）解析；此前按 UTC 解释导致 `PaidAt` / `RefundedAt` 的时间戳快 8 小时，依赖旧值做过补偿的对账逻辑请注意核对
 - **金额解析错误不再静默归零**：支付宝元转分与微信 v2 金额字段解析失败（非法格式、有损精度、溢出）时返回明确错误；此前静默返回 0，可能使回调金额核验失效。字段为空仍视为未返回、不报错
+- **时间字段解析失败不再静默置零**：三渠道通知中的非法时间返回 `ErrInvalidNotify`，查询/退款响应中的非法时间返回明确错误；此前静默忽略会导致 `PaidAt`/`RefundedAt` 为零值仍被视为成功结果
 
 ### Security
 
 - **通知身份字段缺失即拒绝**：三渠道 `ParseNotify` / `ParseRefundNotify` 对身份字段（微信 v3 `mchid`/`appid`、微信 v2 `appid`/`mch_id`、支付宝 `app_id`）由"非空时校验"收紧为"必须存在且与配置一致"，缺失返回 `ErrInvalidNotify`
 - **通知入口边界加固**：三渠道通知解析统一 1 MiB 请求体上限，超限返回错误（微信 v2 由静默截断改为报错）；nil request / nil body 返回 `ErrInvalidNotify` 而非 panic
+- **支付成功通知强制必返字段**：三渠道 `ParseNotify` 要求商户订单号存在；交易成功时渠道交易号必须存在、金额必须存在且大于 0（支付宝 `total_amount`、微信 v3 `amount.total`、微信 v2 `total_fee`），缺失或非正返回 `ErrInvalidNotify`，防止异常报文被记为有效支付
+- **退款通知强制必返字段**：微信 v3 / v2 `ParseRefundNotify` 要求商户订单号、商户退款单号、退款状态存在，退款金额必须存在且大于 0，缺失或非正返回 `ErrInvalidNotify`——解密成功不再是退款通知有效的充分条件
 
 ## [v1.6.0] - 2026-06-12
 

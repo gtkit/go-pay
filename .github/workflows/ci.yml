@@ -27,21 +27,62 @@ jobs:
       - name: Download modules
         run: go mod download
 
+      - name: gofmt
+        run: |
+          fmtout=$(gofmt -l .)
+          if [ -n "$fmtout" ]; then
+            echo "gofmt 未通过:"; echo "$fmtout"; exit 1
+          fi
+
+      - name: go mod tidy check
+        run: go mod tidy -diff
+
+      - name: go mod verify
+        run: go mod verify
+
       - name: Vet
         run: go vet ./...
 
       - name: Test with race detector
         run: go test -race -count=1 -timeout=5m ./...
 
-      # 覆盖率只统计库包；example 与 tools/* 是演示/排障入口，无测试，不计入口径
+      # 覆盖率只统计库包；example 是演示入口，无测试，不计入口径
       - name: Coverage smoke
         run: go test -coverprofile=coverage.out ./aggregate/... ./alipay/... ./paymgr/... ./wechat/...
+
+      - name: govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9.2.0
         with:
           version: v2.11.4
           args: ./...
+
+  release-check:
+    name: Release Consistency
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6.0.2
+
+      # 标签必须与 version.go 一致、为附注标签，且 CHANGELOG 已有对应版本区段
+      - name: Check tag / version.go / CHANGELOG consistency
+        run: |
+          tag="${GITHUB_REF#refs/tags/}"
+          ver=$(grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' version.go | head -n1)
+          if [ "$tag" != "$ver" ]; then
+            echo "标签 $tag 与 version.go 中的 $ver 不一致"; exit 1
+          fi
+          if [ "$(git cat-file -t "$tag")" != "tag" ]; then
+            echo "$tag 是轻量标签，发布必须使用附注标签 (git tag -a)"; exit 1
+          fi
+          if ! grep -q "^## \[$ver\]" CHANGELOG.md; then
+            echo "CHANGELOG.md 缺少 [$ver] 版本区段"; exit 1
+          fi
 
   benchmark:
     name: Release Benchmark

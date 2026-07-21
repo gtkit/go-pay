@@ -565,6 +565,68 @@ func TestParseRefundNotify(t *testing.T) {
 	}
 }
 
+func TestParseRefundNotifyFieldValidation(t *testing.T) {
+	base := func() map[string]string {
+		return map[string]string{
+			"out_trade_no": "ORD-1", "transaction_id": "42000",
+			"out_refund_no": "R-1", "refund_id": "50000",
+			"refund_status": "SUCCESS", "refund_fee": "100", "total_fee": "100",
+		}
+	}
+	tests := []struct {
+		name    string
+		mutate  func(map[string]string)
+		wantMsg string
+	}{
+		{
+			name:    "missing_out_trade_no",
+			mutate:  func(m map[string]string) { delete(m, "out_trade_no") },
+			wantMsg: "missing out_trade_no",
+		},
+		{
+			name:    "missing_out_refund_no",
+			mutate:  func(m map[string]string) { delete(m, "out_refund_no") },
+			wantMsg: "missing out_refund_no",
+		},
+		{
+			name:    "missing_refund_status",
+			mutate:  func(m map[string]string) { delete(m, "refund_status") },
+			wantMsg: "missing refund_status",
+		},
+		{
+			name:    "missing_refund_fee",
+			mutate:  func(m map[string]string) { delete(m, "refund_fee") },
+			wantMsg: "refund_fee",
+		},
+		{
+			name:    "zero_refund_fee",
+			mutate:  func(m map[string]string) { m["refund_fee"] = "0" },
+			wantMsg: "refund_fee",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inner := base()
+			tt.mutate(inner)
+			innerXML, _ := encodeXML(inner)
+			reqInfo := encryptECBForTest(t, innerXML, officialKey)
+			outer, _ := encodeXML(map[string]string{
+				"return_code": "SUCCESS", "appid": testAppID, "mch_id": "10000100", "req_info": reqInfo,
+			})
+			p := newServerProvider(t, nil)
+
+			r := httptest.NewRequest(http.MethodPost, "/refund-notify", bytes.NewReader(outer))
+			_, err := p.ParseRefundNotify(t.Context(), r)
+			if !errors.Is(err, paymgr.ErrInvalidNotify) {
+				t.Fatalf("ParseRefundNotify() error = %v, want wrapped ErrInvalidNotify", err)
+			}
+			if !strings.Contains(err.Error(), tt.wantMsg) {
+				t.Fatalf("ParseRefundNotify() error = %v, want %q message", err, tt.wantMsg)
+			}
+		})
+	}
+}
+
 func TestParseRefundNotifyDecryptFail(t *testing.T) {
 	outer, _ := encodeXML(map[string]string{
 		"return_code": "SUCCESS", "appid": testAppID, "req_info": "bm90LXZhbGlkLWNpcGhlcg==",
