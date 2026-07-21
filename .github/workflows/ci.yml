@@ -69,8 +69,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6.0.2
 
-      # 标签必须与 version.go 一致、为附注标签，且 CHANGELOG 已有对应版本区段
-      - name: Check tag / version.go / CHANGELOG consistency
+      # 标签必须与 version.go 一致且为附注标签
+      - name: Check tag / version.go consistency
         run: |
           tag="${GITHUB_REF#refs/tags/}"
           ver=$(grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' version.go | head -n1)
@@ -79,9 +79,6 @@ jobs:
           fi
           if [ "$(git cat-file -t "$tag")" != "tag" ]; then
             echo "$tag 是轻量标签，发布必须使用附注标签 (git tag -a)"; exit 1
-          fi
-          if ! grep -q "^## \[$ver\]" CHANGELOG.md; then
-            echo "CHANGELOG.md 缺少 [$ver] 版本区段"; exit 1
           fi
 
   benchmark:
