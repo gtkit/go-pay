@@ -858,6 +858,9 @@ func TestParseNotify(t *testing.T) {
 				if want := map[string]string{"order_id": "ORD-N-1"}; !maps.Equal(result.Metadata, want) {
 					t.Fatalf("Metadata = %#v, want %#v", result.Metadata, want)
 				}
+				if result.Refund != nil {
+					t.Fatalf("Refund = %+v, want nil for non-refund notify", result.Refund)
+				}
 			},
 		},
 		{
@@ -1016,6 +1019,19 @@ func TestParseNotify(t *testing.T) {
 				if got := result.Metadata["gmt_refund"]; got != "2026-06-11 12:00:00" {
 					t.Fatalf("Metadata[gmt_refund] = %q", got)
 				}
+				// 结构化字段与 Metadata 透传并存，推荐消费 Refund
+				if result.Refund == nil {
+					t.Fatal("Refund = nil, want structured refund event")
+				}
+				if result.Refund.OutRefundNo != "RFD-13" {
+					t.Fatalf("Refund.OutRefundNo = %q, want RFD-13", result.Refund.OutRefundNo)
+				}
+				if result.Refund.RefundedTotal != 50 {
+					t.Fatalf("Refund.RefundedTotal = %d, want 50", result.Refund.RefundedTotal)
+				}
+				if want := time.Date(2026, 6, 11, 12, 0, 0, 0, cnLocation); !result.Refund.RefundedAt.Equal(want) {
+					t.Fatalf("Refund.RefundedAt = %v, want %v", result.Refund.RefundedAt, want)
+				}
 			},
 		},
 		{
@@ -1026,6 +1042,18 @@ func TestParseNotify(t *testing.T) {
 				"trade_no":     "T14",
 				"trade_status": "TRADE_SUCCESS",
 				"refund_fee":   "abc",
+			},
+			wantErr: paymgr.ErrInvalidNotify,
+		},
+		{
+			name: "refund_event_invalid_gmt_refund",
+			fields: map[string]string{
+				"app_id":       testGatewayAppID,
+				"out_trade_no": "ORD-N-15",
+				"trade_no":     "T15",
+				"trade_status": "TRADE_SUCCESS",
+				"refund_fee":   "0.50",
+				"gmt_refund":   "not-a-time",
 			},
 			wantErr: paymgr.ErrInvalidNotify,
 		},

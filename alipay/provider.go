@@ -644,9 +644,10 @@ const maxNotifyBytes = 1 << 20 // 1 MiB
 // smartwalle/alipay 的 DecodeNotification 内部已完成验签。
 //
 // 支付宝退款事件与支付事件共用本通知端点：TradeStatus 为 Refunded 时，
-// Metadata 中的 out_biz_no（商户退款请求号）、refund_fee（累计总退款金额，
-// 单位分）、gmt_refund（退款时间原串）仅用于定位退款单；本次退款金额与
-// 最终退款状态必须以 QueryRefund 主动查询结果为准。
+// 结构化的退款单定位信息在 NotifyResult.Refund 字段（推荐消费方式）；
+// Metadata 中的 out_biz_no / refund_fee / gmt_refund 三键为 v1.7.0 的
+// 兼容透传。两者均仅用于定位退款单：refund_fee 是累计总退款金额，
+// 本次退款金额与最终退款状态必须以 QueryRefund 主动查询结果为准。
 func (p *Provider) ParseNotify(ctx context.Context, r *http.Request) (*paymgr.NotifyResult, error) { //nolint:cyclop,gocognit // 渠道适配为平铺顺序分支，属本质复杂度，拆分徒增跳转
 	if r == nil || r.Body == nil {
 		return nil, fmt.Errorf("%w: nil request", paymgr.ErrInvalidNotify)
@@ -729,8 +730,10 @@ func (p *Provider) ParseNotify(ctx context.Context, r *http.Request) (*paymgr.No
 		}
 	}
 
-	// 退款事件透传退款单定位信息；与 passback 同名键冲突时以渠道字段为准。
+	// 退款事件：填充结构化字段 Refund（推荐消费方式），并保留 v1.7.0 的
+	// Metadata 三键透传（兼容既有下游）；与 passback 同名键冲突时以渠道字段为准。
 	if result.TradeStatus == paymgr.TradeStatusRefunded { //nolint:nestif // 顺序加载/透传链，嵌套即业务步骤，拆分徒增跳转
+		refund := &paymgr.RefundEvent{OutRefundNo: noti.OutBizNo}
 		if result.Metadata == nil {
 			result.Metadata = make(map[string]string, 3)
 		}
@@ -742,11 +745,18 @@ func (p *Provider) ParseNotify(ctx context.Context, r *http.Request) (*paymgr.No
 			if err != nil {
 				return nil, fmt.Errorf("%w: parse refund_fee %q: %v", paymgr.ErrInvalidNotify, noti.RefundFee, err)
 			}
+			refund.RefundedTotal = cent
 			result.Metadata["refund_fee"] = strconv.FormatInt(cent, 10)
 		}
 		if noti.GmtRefund != "" {
+			t, err := parseCNTime(noti.GmtRefund)
+			if err != nil {
+				return nil, fmt.Errorf("%w: parse gmt_refund %q: %v", paymgr.ErrInvalidNotify, noti.GmtRefund, err)
+			}
+			refund.RefundedAt = t
 			result.Metadata["gmt_refund"] = noti.GmtRefund
 		}
+		result.Refund = refund
 	}
 
 	return result, nil

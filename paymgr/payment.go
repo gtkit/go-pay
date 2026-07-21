@@ -257,6 +257,23 @@ type NotifyResult struct {
 	PaidAt        time.Time         // 支付完成时间
 	BuyerID       string            // 买家标识
 	Metadata      map[string]string // 附加数据
+
+	// Refund 退款事件详情：通知为退款事件（TradeStatus == TradeStatusRefunded）
+	// 时非 nil，否则为 nil。目前仅支付宝会产生退款事件（其退款结果复用支付
+	// 通知端点）；微信 V3 / V2 的退款通知走独立端点 ParseRefundNotify，
+	// 其 ParseNotify 结果中本字段恒为 nil。
+	Refund *RefundEvent
+}
+
+// RefundEvent 支付通知中携带的退款事件详情。
+//
+// 通知中的退款信息仅用于定位退款单：RefundedTotal 是交易的累计退款总额
+// 而非本次退款金额，本次退款金额与最终退款状态必须以 QueryRefund
+// 主动查询结果为准。
+type RefundEvent struct {
+	OutRefundNo   string    // 商户退款单号（支付宝通知 out_biz_no，即发起退款时的 OutRefundNo）；报文缺失时为空串
+	RefundedTotal int64     // 累计退款总额，单位：分（支付宝通知 refund_fee 为累计值，非本次退款额）
+	RefundedAt    time.Time // 退款时间（按北京时间解析）；报文缺失时为零值
 }
 
 // --- 核心接口 ---

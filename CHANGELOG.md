@@ -2,6 +2,16 @@
 
 本文件记录 `go-pay` 的公开变更。版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### Added
+
+- `NotifyResult` 新增结构化退款字段 `Refund *RefundEvent`（含 `OutRefundNo` 商户退款单号、`RefundedTotal` 累计退款总额、`RefundedAt` 退款时间），支付宝退款事件不再依赖 `Metadata` 字符串约定即可定位退款单；Metadata 三键透传保留兼容。微信两渠道退款通知走独立端点，该字段恒为 nil
+
+### Fixed
+
+- 支付宝退款事件的 `gmt_refund` 非法时返回 `ErrInvalidNotify`（原为不校验原样透传），与时间字段严格解析规范对齐
+
 ## [v1.7.0] - 2026-07-21
 
 ### Added

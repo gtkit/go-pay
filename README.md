@@ -1085,7 +1085,19 @@ func handleWechatRefundNotify(w http.ResponseWriter, r *http.Request) {
 
 正确做法：使用 `ParseNotify` 并通过 `TradeStatus == paymgr.TradeStatusRefunded` 识别退款事件。当回调的 `gmt_refund` 或 `refund_fee` 字段非空时，`go-pay` 会自动把 `TradeStatus` 映射为 `TradeStatusRefunded`。
 
-退款事件的 `NotifyResult.Metadata` 中会透传三个定位字段（报文缺失的键不写入）：
+退款事件的定位信息在 `NotifyResult.Refund` 结构化字段中（推荐消费方式，v1.8.0+）：
+
+```go
+if result.Refund != nil { // 非 nil 即退款事件，与 TradeStatusRefunded 一致
+	outRefundNo := result.Refund.OutRefundNo     // 商户退款单号（发起退款时的 OutRefundNo）
+	refundedTotal := result.Refund.RefundedTotal // 累计退款总额（分）——不是本次退款金额
+	refundedAt := result.Refund.RefundedAt       // 退款时间
+	// 用 outRefundNo 调 QueryRefund 获取本次退款金额与最终状态
+	_ = outRefundNo; _ = refundedTotal; _ = refundedAt
+}
+```
+
+`NotifyResult.Metadata` 中同时保留三个透传键（v1.7.0 的兼容行为，报文缺失的键不写入）：
 
 | Metadata 键 | 含义 |
 |------------|------|
@@ -1093,7 +1105,7 @@ func handleWechatRefundNotify(w http.ResponseWriter, r *http.Request) {
 | `refund_fee` | **累计**总退款金额（单位分，字符串）——注意支付宝通知中该字段是累计值，不是本次退款金额 |
 | `gmt_refund` | 退款时间（原始字符串） |
 
-多次部分退款时，通知本身无法给出"本次退款"的精确金额，**本次退款金额与最终退款状态必须以 `QueryRefund` 主动查询为准**，Metadata 仅用于定位退款单。
+多次部分退款时，通知本身无法给出"本次退款"的精确金额，**本次退款金额与最终退款状态必须以 `QueryRefund` 主动查询为准**，`Refund` 字段与 Metadata 均仅用于定位退款单。
 
 ```go
 result, err := mgr.ParseNotify(ctx, paymgr.ChannelAlipay, r)

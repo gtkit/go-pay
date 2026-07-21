@@ -1,7 +1,10 @@
-.PHONY: tool check test tag gittag
+.PHONY: tool check tag release-patch release-minor gittag delcommit
+
 
 LINT_TARGETS ?= ./...
 
+# 发版语义级别：patch（默认）/ minor。major 被本项目策略拒绝。
+BUMP ?= patch
 tool: ## Lint Go code with the installed golangci-lint
 	@ echo "▶️ golangci-lint run"
 	golangci-lint run $(LINT_TARGETS)
@@ -10,31 +13,45 @@ tool: ## Lint Go code with the installed golangci-lint
 
 ## govulncheck 检查漏洞 go install golang.org/x/vuln/cmd/govulncheck@latest
 check:
-	govulncheck $(LINT_TARGETS)
-
-test:
-	go test -race -count=1 -timeout=5m ./...
-
-## 推送标签到远程仓库时，通常不需要指定分支
+	govulncheck ./...
+	gosec ./...
 tag:
-	@current=$$(grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' version.go | head -n1 | tr -d 'v'); \
+	@set -e; \
+	if [ -n "$$(git status --porcelain)" ]; then \
+		echo "✗ 工作区不干净，发版前请先提交或清理："; git status --short; exit 1; \
+	fi; \
+	echo "▶️ go vet"; go vet ./...; \
+	echo "▶️ 测试 (race)"; go test -race -count=1 -timeout=5m ./...; \
+	current=$$(grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' version.go | head -n1 | tr -d 'v'); \
 	if [ -z "$$current" ]; then echo "version not found in version.go"; exit 1; fi; \
 	maj=$$(echo $$current | cut -d. -f1); \
 	min=$$(echo $$current | cut -d. -f2); \
 	patch=$$(echo $$current | cut -d. -f3); \
-	newpatch=$$(expr $$patch + 1); \
-	new="v$$maj.$$min.$$newpatch"; \
-	printf "Bump: v%s -> %s\n" "$$current" "$$new"; \
+	case "$(BUMP)" in \
+	  patch) new="v$$maj.$$min.$$((patch+1))" ;; \
+	  minor) new="v$$maj.$$((min+1)).0" ;; \
+	  major) echo "✗ 本项目只做 v1、不发 v2；且 MAJOR 还需 /v2 module path 重构（仅 bump tag 是错误发布），已拒绝"; exit 1 ;; \
+	  *) echo "✗ BUMP 必须为 patch 或 minor（当前: $(BUMP)）"; exit 1 ;; \
+	esac; \
+	printf "Bump (%s): v%s -> %s\n" "$(BUMP)" "$$current" "$$new"; \
 	sed -E -i.bak 's/(const Version = ")([^"]+)(")/\1'"$$new"'\3/' version.go; \
+	rm -f version.go.bak; \
 	git add version.go; \
 	git commit -m "chore(release): $$new"; \
-	printf "Release: %s\n" "$$new"; \
-	git push gtkit HEAD; \
 	git tag -a "$$new" -m "release $$new"; \
-	printf "Tag: %s\n" "$$new"; \
+	git push gtkit HEAD; \
 	git push gtkit "$$new"; \
-	printf "Done\n"
-	rm -f version.go.bak
+	printf "Done: %s\n" "$$new"
+
+release-patch: ## 发布 PATCH 版本（bug 修复 / 文档 / 内部重构）
+	@$(MAKE) tag BUMP=patch
+
+release-minor: ## 发布 MINOR 版本（向后兼容新增导出 API / Option）
+	@$(MAKE) tag BUMP=minor
 
 gittag:
 	git tag --sort=-version:refname | head -1
+
+## 删除最近一次提交，但保留修改内容
+delcommit:
+	git reset --soft HEAD~1

@@ -57,3 +57,24 @@ func ExampleUnimplementedProvider() {
 	// code url: https://pay.example.com/qr/ORD-20260101-0001
 	// refund not supported: true
 }
+
+// ExampleRefundEvent 展示支付宝退款事件的推荐消费方式：Refund 非 nil 即退款
+// 事件，其中是退款单定位信息；本次退款金额与最终状态以 QueryRefund 为准。
+func ExampleRefundEvent() {
+	// 生产代码中 result 来自 mgr.ParseNotify(ctx, paymgr.ChannelAlipay, r)
+	result := &paymgr.NotifyResult{
+		TradeStatus: paymgr.TradeStatusRefunded,
+		Refund: &paymgr.RefundEvent{
+			OutRefundNo:   "RFD-20260721-0001",
+			RefundedTotal: 50,
+		},
+	}
+
+	if result.TradeStatus == paymgr.TradeStatusRefunded && result.Refund != nil {
+		fmt.Println("退款单:", result.Refund.OutRefundNo)
+		fmt.Println("累计退款(分):", result.Refund.RefundedTotal)
+	}
+	// Output:
+	// 退款单: RFD-20260721-0001
+	// 累计退款(分): 50
+}
