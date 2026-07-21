@@ -47,22 +47,22 @@ const testPubKeyID = "PUB_KEY_ID_TEST00000000000000000000000"
 // 共享测试密钥：商户私钥 + 模拟微信"平台"私钥，整个包的测试只生成一次。
 var (
 	testKeysOnce      sync.Once
-	testKeysErr       error
+	errTestKeys       error
 	sharedMerchantKey *rsa.PrivateKey
 	sharedPlatformKey *rsa.PrivateKey
 )
 
-func sharedTestKeys(t *testing.T) (merchant, platform *rsa.PrivateKey) {
+func sharedTestKeys(t testing.TB) (merchant, platform *rsa.PrivateKey) {
 	t.Helper()
 	testKeysOnce.Do(func() {
-		sharedMerchantKey, testKeysErr = rsa.GenerateKey(rand.Reader, 2048)
-		if testKeysErr != nil {
+		sharedMerchantKey, errTestKeys = rsa.GenerateKey(rand.Reader, 2048)
+		if errTestKeys != nil {
 			return
 		}
-		sharedPlatformKey, testKeysErr = rsa.GenerateKey(rand.Reader, 2048)
+		sharedPlatformKey, errTestKeys = rsa.GenerateKey(rand.Reader, 2048)
 	})
-	if testKeysErr != nil {
-		t.Fatalf("generate shared test keys: %v", testKeysErr)
+	if errTestKeys != nil {
+		t.Fatalf("generate shared test keys: %v", errTestKeys)
 	}
 	return sharedMerchantKey, sharedPlatformKey
 }
@@ -215,7 +215,7 @@ func (e *mockWechatEnv) notifyRequest(eventType string, plaintext []byte) *http.
 	return req
 }
 
-func mustJSON(t *testing.T, v any) []byte {
+func mustJSON(t testing.TB, v any) []byte {
 	t.Helper()
 	data, err := json.Marshal(v)
 	if err != nil {
@@ -639,7 +639,7 @@ func TestQueryRefundStatusMapping(t *testing.T) {
 // --- ParseNotify / ParseRefundNotify ---
 
 // testTransactionPlaintext 构造支付通知解密后的业务 JSON。
-func testTransactionPlaintext(t *testing.T, mchID, appID string) []byte {
+func testTransactionPlaintext(t testing.TB, mchID, appID string) []byte {
 	t.Helper()
 	return mustJSON(t, map[string]any{
 		"mchid":          mchID,

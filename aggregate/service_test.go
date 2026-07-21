@@ -66,7 +66,7 @@ func TestResolveRequiresManager(t *testing.T) {
 	_, err := svc.Resolve(t.Context(), &ResolveRequest{
 		UserAgent:       "Mozilla/5.0 AlipayClient/10.5.96",
 		SelectedChannel: paymgr.ChannelAlipay,
-		BuildUnifiedOrder: func(ch paymgr.Channel, tradeType paymgr.TradeType) (*paymgr.UnifiedOrderRequest, error) {
+		BuildUnifiedOrder: func(_ paymgr.Channel, tradeType paymgr.TradeType) (*paymgr.UnifiedOrderRequest, error) {
 			builderCalls++
 			return &paymgr.UnifiedOrderRequest{
 				OutTradeNo:  "ORD-AGG-NIL",
@@ -281,7 +281,7 @@ func TestResolveDecisionMatrix(t *testing.T) {
 
 func TestResolveValidationErrors(t *testing.T) {
 	svc := newTestService()
-	builder := func(ch paymgr.Channel, tradeType paymgr.TradeType) (*paymgr.UnifiedOrderRequest, error) {
+	builder := func(_ paymgr.Channel, tradeType paymgr.TradeType) (*paymgr.UnifiedOrderRequest, error) {
 		return &paymgr.UnifiedOrderRequest{
 			OutTradeNo:  "ORD-AGG-ERR",
 			TotalAmount: 100,
@@ -342,7 +342,7 @@ func TestResolvePropagatesUnifiedOrderError(t *testing.T) {
 	_, err := svc.Resolve(t.Context(), &ResolveRequest{
 		UserAgent:       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/124.0 Safari/537.36",
 		SelectedChannel: paymgr.ChannelAlipay,
-		BuildUnifiedOrder: func(ch paymgr.Channel, tradeType paymgr.TradeType) (*paymgr.UnifiedOrderRequest, error) {
+		BuildUnifiedOrder: func(_ paymgr.Channel, tradeType paymgr.TradeType) (*paymgr.UnifiedOrderRequest, error) {
 			return &paymgr.UnifiedOrderRequest{
 				OutTradeNo:  "ORD-AGG-ERR",
 				TotalAmount: 100,

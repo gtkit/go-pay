@@ -50,6 +50,12 @@ jobs:
       - name: Coverage smoke
         run: go test -coverprofile=coverage.out ./aggregate/... ./alipay/... ./paymgr/... ./wechat/...
 
+      - name: Coverage threshold (>= 80%)
+        run: |
+          total=$(go tool cover -func=coverage.out | tail -1 | awk '{print $3}' | tr -d '%')
+          echo "总覆盖率: ${total}%"
+          awk -v t="$total" 'BEGIN { if (t + 0 < 80) { print "覆盖率 " t "% 低于 80% 门槛"; exit 1 } }'
+
       - name: govulncheck
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@latest
@@ -60,6 +66,28 @@ jobs:
         with:
           version: v2.11.4
           args: ./...
+
+  fuzz-smoke:
+    name: Fuzz Smoke
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6.0.2
+
+      - name: Set up Go
+        uses: actions/setup-go@v6.4.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # 回调解析函数消费不可信输入，每次 CI 做 10 秒随机探索作为回归底线
+      - name: Fuzz parsers
+        run: |
+          go test -run='^$' -fuzz=FuzzYuanToCent -fuzztime=10s ./alipay/
+          go test -run='^$' -fuzz=FuzzParseCNTime -fuzztime=10s ./alipay/
+          go test -run='^$' -fuzz=FuzzDecodeXML -fuzztime=10s ./wechat/v2/
+          go test -run='^$' -fuzz=FuzzDecryptRefundReqInfo -fuzztime=10s ./wechat/v2/
+          go test -run='^$' -fuzz=FuzzParseV2Time -fuzztime=10s ./wechat/v2/
 
   release-check:
     name: Release Consistency

@@ -201,7 +201,7 @@ func TestMapAlipayRefundStatus(t *testing.T) {
 
 func TestParseRefundNotifyReturnsNotSupported(t *testing.T) {
 	p := &Provider{}
-	_, err := p.ParseRefundNotify(context.Background(), nil)
+	_, err := p.ParseRefundNotify(t.Context(), nil)
 	if err == nil {
 		t.Fatal("ParseRefundNotify returned nil error")
 	}

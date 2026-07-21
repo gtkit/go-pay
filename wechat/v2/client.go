@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -26,7 +27,7 @@ const maxResponseBytes = 1 << 20 // 1 MiB
 // Config 含 API 密钥与商户证书等敏感凭据。fmt 系列打印（%v / %+v / %s / %#v）
 // 经 String / GoString 输出脱敏摘要；但 json.Marshal 与反射遍历仍会暴露
 // 字段原文，请勿将 Config 序列化输出。
-type Config struct {
+type Config struct { //nolint:recvcheck // String/GoString 需值接收者以覆盖值与指针两种打印形态，其余方法按惯例用指针
 	AppID     string   // 公众号/小程序/开放平台应用的 AppID
 	MchID     string   // 商户号（APP 二次签名中的 partnerid）
 	APIKey    string   // v2 API 密钥（32 位），用于签名与退款回调解密
@@ -95,7 +96,7 @@ func (f optionFunc) apply(cfg *Config) error { return f(cfg) }
 
 func (c *Config) apply(dst *Config) error {
 	if c == nil {
-		return fmt.Errorf("wechat/v2: config is required")
+		return errors.New("wechat/v2: config is required")
 	}
 	*dst = *c
 	return nil
@@ -176,13 +177,13 @@ func (c *Config) hasCert() bool {
 // Validate 校验配置完整性。
 func (c *Config) Validate() error {
 	if c.AppID == "" {
-		return fmt.Errorf("wechat/v2: app_id is required")
+		return errors.New("wechat/v2: app_id is required")
 	}
 	if c.MchID == "" {
-		return fmt.Errorf("wechat/v2: mch_id is required")
+		return errors.New("wechat/v2: mch_id is required")
 	}
 	if c.APIKey == "" {
-		return fmt.Errorf("wechat/v2: api_key is required")
+		return errors.New("wechat/v2: api_key is required")
 	}
 	if len(c.APIKey) != 32 {
 		return fmt.Errorf("wechat/v2: api_key must be exactly 32 bytes, got %d", len(c.APIKey))
@@ -194,6 +195,9 @@ func (c *Config) Validate() error {
 }
 
 // Provider 微信支付 v2 提供者，实现 paymgr.Provider 接口。
+//
+// Provider 满足 paymgr.Provider 的并发契约：构造完成后内部状态只读，
+// 所有方法可被多个 goroutine 并发调用。
 type Provider struct {
 	cfg          *Config
 	baseURL      string
@@ -221,7 +225,7 @@ func NewProvider(ctx context.Context, opts ...Option) (*Provider, error) {
 // 注入的 Client 指针指向的对象仍与调用方共享，构造后请勿原地修改。
 func NewProviderWithConfig(_ context.Context, cfg *Config) (*Provider, error) {
 	if cfg == nil {
-		return nil, fmt.Errorf("wechat/v2: config is required")
+		return nil, errors.New("wechat/v2: config is required")
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
@@ -282,7 +286,7 @@ func loadCert(cfg *Config) (tls.Certificate, error) {
 	case cfg.CertPath != "" && cfg.KeyPath != "":
 		return tls.LoadX509KeyPair(cfg.CertPath, cfg.KeyPath)
 	default:
-		return tls.Certificate{}, fmt.Errorf("missing merchant certificate")
+		return tls.Certificate{}, errors.New("missing merchant certificate")
 	}
 }
 

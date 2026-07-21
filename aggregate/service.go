@@ -54,7 +54,7 @@ func NewService(mgr *paymgr.Manager) *Service {
 // 微信环境下请求未填 OpenID 时会回填 ResolveRequest.OpenID。
 // 全部纯校验在执行 BuildUnifiedOrder 回调之前完成——回调通常带落库等
 // 副作用，配置错误时不会产生脏数据。
-func (s *Service) Resolve(ctx context.Context, req *ResolveRequest) (*ResolveResult, error) {
+func (s *Service) Resolve(ctx context.Context, req *ResolveRequest) (*ResolveResult, error) { //nolint:cyclop // 渠道适配为平铺顺序分支，属本质复杂度，拆分徒增跳转
 	if req == nil {
 		return nil, fmt.Errorf("%w: resolve request is required", paymgr.ErrInvalidParam)
 	}

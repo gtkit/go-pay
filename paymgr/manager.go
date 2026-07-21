@@ -98,7 +98,7 @@ func (m *Manager) Provider(ch Channel) (Provider, error) {
 	return p, nil
 }
 
-// Channels 返回当前已注册的所有渠道（监控/健康检查用）
+// Channels 返回当前已注册的所有渠道（监控/健康检查用）.
 func (m *Manager) Channels() []Channel {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

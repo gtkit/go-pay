@@ -3,6 +3,7 @@ package v2
 import (
 	"bytes"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -74,7 +75,7 @@ func decodeXML(data []byte) (map[string]string, error) {
 	}
 
 	if len(m) == 0 {
-		return nil, fmt.Errorf("decode xml: empty or invalid document")
+		return nil, errors.New("decode xml: empty or invalid document")
 	}
 	return m, nil
 }

@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-// 哨兵错误，用于 errors.Is 判断
+// 哨兵错误，用于 errors.Is 判断.
 var (
 	ErrInvalidParam         = errors.New("payment: invalid param")
 	ErrChannelNotRegistered = errors.New("payment: channel not registered")
@@ -19,7 +19,7 @@ var (
 	ErrNotSupported         = errors.New("payment: operation not supported by channel")
 )
 
-// ChannelError 渠道级错误，包含渠道原始错误码和描述
+// ChannelError 渠道级错误，包含渠道原始错误码和描述.
 type ChannelError struct {
 	Channel Channel // 支付渠道
 	Code    string  // 渠道错误码（如微信 ORDERPAID、支付宝 ACQ.TRADE_HAS_SUCCESS）
@@ -38,7 +38,7 @@ func (e *ChannelError) Unwrap() error {
 	return e.Err
 }
 
-// NewChannelError 创建渠道错误
+// NewChannelError 创建渠道错误.
 func NewChannelError(ch Channel, code, message string, err error) *ChannelError {
 	return &ChannelError{
 		Channel: ch,

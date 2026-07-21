@@ -1,7 +1,6 @@
 package aggregate_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/gtkit/go-pay/aggregate"
@@ -20,7 +19,7 @@ func BenchmarkDetectEnv(b *testing.B) {
 
 func BenchmarkServiceResolve(b *testing.B) {
 	svc := newExampleService()
-	ctx := context.Background()
+	ctx := b.Context()
 
 	b.Run("choose_channel", func(b *testing.B) {
 		req := &aggregate.ResolveRequest{

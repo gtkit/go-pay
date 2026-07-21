@@ -30,7 +30,7 @@ import (
 // Config 含应用私钥等敏感凭据。fmt 系列打印（%v / %+v / %s / %#v）经
 // String / GoString 输出脱敏摘要；但 json.Marshal 与反射遍历仍会暴露
 // 字段原文，请勿将 Config 序列化输出。
-type Config struct {
+type Config struct { //nolint:recvcheck // String/GoString 需值接收者以覆盖值与指针两种打印形态，其余方法按惯例用指针
 	AppID          string // 支付宝应用 ID
 	PrivateKey     string // 应用私钥内容
 	PrivateKeyPath string // 应用私钥路径
@@ -65,7 +65,7 @@ func (f optionFunc) apply(cfg *Config) error {
 
 func (c *Config) apply(dst *Config) error {
 	if c == nil {
-		return fmt.Errorf("alipay: config is required")
+		return errors.New("alipay: config is required")
 	}
 	*dst = *c
 	return nil
@@ -74,19 +74,19 @@ func (c *Config) apply(dst *Config) error {
 // Validate 校验配置完整性.
 func (c *Config) Validate() error {
 	if c.AppID == "" {
-		return fmt.Errorf("alipay: app_id is required")
+		return errors.New("alipay: app_id is required")
 	}
 	if c.PrivateKey == "" && c.PrivateKeyPath == "" {
-		return fmt.Errorf("alipay: private_key or private_key_path is required")
+		return errors.New("alipay: private_key or private_key_path is required")
 	}
 	// 证书模式三项必须全部提供或全部为空
 	hasCert := c.hasAppCert() || c.hasRootCert() || c.hasAlipayCert()
 	allCert := c.hasAppCert() && c.hasRootCert() && c.hasAlipayCert()
 	if hasCert && !allCert {
-		return fmt.Errorf("alipay: cert mode requires app cert, root cert and alipay cert")
+		return errors.New("alipay: cert mode requires app cert, root cert and alipay cert")
 	}
 	if !hasCert && c.AlipayPublicKey == "" {
-		return fmt.Errorf("alipay: either cert paths or alipay_public_key is required")
+		return errors.New("alipay: either cert paths or alipay_public_key is required")
 	}
 	return nil
 }
@@ -132,6 +132,9 @@ func presence(set bool) string {
 }
 
 // Provider 支付宝支付提供者.
+//
+// Provider 满足 paymgr.Provider 的并发契约：构造完成后内部状态只读，
+// 所有方法可被多个 goroutine 并发调用。
 type Provider struct {
 	cfg    *Config
 	client *alipay.Client
@@ -216,7 +219,7 @@ func NewProvider(opts ...Option) (*Provider, error) {
 // 传入的 cfg 会被值拷贝，Provider 构造后修改原 Config 不影响其行为。
 func NewProviderWithConfig(cfg *Config) (*Provider, error) {
 	if cfg == nil {
-		return nil, fmt.Errorf("alipay: config is required")
+		return nil, errors.New("alipay: config is required")
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
@@ -238,27 +241,27 @@ func NewProviderWithConfig(cfg *Config) (*Provider, error) {
 	}
 
 	// 根据配置选择签名验签方式
-	if cfg.UseCertMode() {
+	if cfg.UseCertMode() { //nolint:nestif // 顺序加载/透传链，嵌套即业务步骤，拆分徒增跳转
 		// 证书模式（推荐，安全性更高，支持证书自动续期）
 		appCert, err := resolveSource(cfg.AppCertPublicKey, cfg.AppCertPublicKeyPath)
 		if err != nil {
 			return nil, fmt.Errorf("alipay: load app cert: %w", err)
 		}
-		if err := client.LoadAppCertPublicKey(appCert); err != nil {
+		if err = client.LoadAppCertPublicKey(appCert); err != nil {
 			return nil, fmt.Errorf("alipay: load app cert: %w", err)
 		}
 		rootCert, err := resolveSource(cfg.AlipayRootCert, cfg.AlipayRootCertPath)
 		if err != nil {
 			return nil, fmt.Errorf("alipay: load root cert: %w", err)
 		}
-		if err := client.LoadAliPayRootCert(rootCert); err != nil {
+		if err = client.LoadAliPayRootCert(rootCert); err != nil {
 			return nil, fmt.Errorf("alipay: load root cert: %w", err)
 		}
 		alipayCert, err := resolveSource(cfg.AlipayCertPublicKey, cfg.AlipayCertPublicKeyPath)
 		if err != nil {
 			return nil, fmt.Errorf("alipay: load alipay cert: %w", err)
 		}
-		if err := client.LoadAlipayCertPublicKey(alipayCert); err != nil {
+		if err = client.LoadAlipayCertPublicKey(alipayCert); err != nil {
 			return nil, fmt.Errorf("alipay: load alipay cert: %w", err)
 		}
 	} else {
@@ -280,7 +283,7 @@ func (p *Provider) Channel() paymgr.Channel {
 }
 
 // UnifiedOrder 统一下单.
-func (p *Provider) UnifiedOrder(ctx context.Context, req *paymgr.UnifiedOrderRequest) (*paymgr.UnifiedOrderResponse, error) {
+func (p *Provider) UnifiedOrder(ctx context.Context, req *paymgr.UnifiedOrderRequest) (*paymgr.UnifiedOrderResponse, error) { //nolint:cyclop,gocognit // 渠道适配为平铺顺序分支，属本质复杂度，拆分徒增跳转
 	if err := req.Validate(); err != nil {
 		return nil, err
 	}
@@ -644,7 +647,7 @@ const maxNotifyBytes = 1 << 20 // 1 MiB
 // Metadata 中的 out_biz_no（商户退款请求号）、refund_fee（累计总退款金额，
 // 单位分）、gmt_refund（退款时间原串）仅用于定位退款单；本次退款金额与
 // 最终退款状态必须以 QueryRefund 主动查询结果为准。
-func (p *Provider) ParseNotify(ctx context.Context, r *http.Request) (*paymgr.NotifyResult, error) {
+func (p *Provider) ParseNotify(ctx context.Context, r *http.Request) (*paymgr.NotifyResult, error) { //nolint:cyclop,gocognit // 渠道适配为平铺顺序分支，属本质复杂度，拆分徒增跳转
 	if r == nil || r.Body == nil {
 		return nil, fmt.Errorf("%w: nil request", paymgr.ErrInvalidNotify)
 	}
@@ -727,7 +730,7 @@ func (p *Provider) ParseNotify(ctx context.Context, r *http.Request) (*paymgr.No
 	}
 
 	// 退款事件透传退款单定位信息；与 passback 同名键冲突时以渠道字段为准。
-	if result.TradeStatus == paymgr.TradeStatusRefunded {
+	if result.TradeStatus == paymgr.TradeStatusRefunded { //nolint:nestif // 顺序加载/透传链，嵌套即业务步骤，拆分徒增跳转
 		if result.Metadata == nil {
 			result.Metadata = make(map[string]string, 3)
 		}
@@ -834,7 +837,7 @@ func centToYuan(cent int64) string {
 	var abs uint64
 	if cent < 0 {
 		sign = "-"
-		abs = uint64(-(cent + 1))
+		abs = uint64(-(cent + 1)) //nolint:gosec // G115: cent < 0 时 -(cent+1) 恒为非负，转换无溢出风险
 		abs++
 	} else {
 		abs = uint64(cent)
@@ -846,7 +849,7 @@ func centToYuan(cent int64) string {
 //
 // 金额是回调与查询结果的资金核验依据，非法格式、超过两位小数或溢出
 // MUST 返回错误，不得静默归零；空串视为字段未返回，返回 0 且无错误。
-func yuanToCent(yuan string) (int64, error) {
+func yuanToCent(yuan string) (int64, error) { //nolint:cyclop // 渠道适配为平铺顺序分支，属本质复杂度，拆分徒增跳转
 	const maxInt64 = int64(^uint64(0) >> 1)
 
 	s := strings.TrimSpace(yuan)
@@ -880,7 +883,7 @@ func yuanToCent(yuan string) (int64, error) {
 	if len(parts) == 2 {
 		fractionPart = parts[1]
 		switch {
-		case len(fractionPart) == 0:
+		case fractionPart == "":
 			fractionPart = "00"
 		case len(fractionPart) == 1:
 			fractionPart += "0"
@@ -919,7 +922,7 @@ var cnLocation = time.FixedZone("CST", 8*60*60)
 
 // parseCNTime 解析支付宝无时区时间字符串（北京时间钟面值）。
 func parseCNTime(s string) (time.Time, error) {
-	return time.ParseInLocation("2006-01-02 15:04:05", s, cnLocation)
+	return time.ParseInLocation(time.DateTime, s, cnLocation)
 }
 
 func encodePassbackParams(metadata map[string]string) string {
@@ -1001,7 +1004,7 @@ func resolveSource(value, path string) (string, error) {
 		return value, nil
 	}
 	if path == "" {
-		return "", fmt.Errorf("missing source value")
+		return "", errors.New("missing source value")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {

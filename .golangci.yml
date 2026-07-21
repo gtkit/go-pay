@@ -51,7 +51,10 @@ linters:
     - errname           # error 类型命名规范（ErrXxx / XxxError）
     - nilerr            # err != nil 却返回 nil error（逻辑 bug）
     - nilnesserr        # nilness 相关错误模式检测
-    - wrapcheck         # 跨包 error 必须 wrap（保留完整调用栈）
+    # wrapcheck 已禁用：本项目错误设计要求渠道响应路径不暴露底层 SDK 错误类型
+    # （下游依赖 paymgr.ErrXxx 哨兵判断），fmt.Errorf("...: %v", err) 是有意为之，
+    # 强制 %w 反而会把 smartwalle / wechatpay-go 的错误类型泄漏为公开契约。
+    # - wrapcheck       # 跨包 error 必须 wrap（保留完整调用栈）
 
     # ── Bug 预防（编译器抓不到的运行时 bug）──────────────────
     - asasalint         # variadic func(...any) 误传 []any 整体（隐蔽 bug）
@@ -257,8 +260,9 @@ linters:
       time-month: true
       # "2006-01-02" → time.DateOnly
       time-layout: true
-      # 4 → crypto.SHA256
-      crypto-hash: true
+      # 关闭：支付协议的 sign_type 字面量（"MD5"）是协议常量，与 crypto 包哈希无关，
+      # 且 const 定义无法使用 crypto.MD5.String() 函数调用
+      crypto-hash: false
       # "/_goRPC_" → rpc.DefaultRPCPath
       default-rpc-path: true
 
@@ -323,6 +327,7 @@ linters:
       - path: _test\.go
         linters:
           - gosec       # 测试中不检查安全漏洞（测试数据是硬编码的）
+          - noctx       # 测试中 httptest.NewRequest 构造伪请求，无需 context
           - wrapcheck   # 测试中不强制 error wrap（断言失败信息够用）
           - gocritic    # 测试中不检查代码风格建议
           - gocognit    # 测试中不限制认知复杂度（表驱动测试可能很长）
@@ -379,6 +384,12 @@ linters:
           - gocritic
           - errcheck
 
+      # 微信 V2 协议强制 MD5：签名算法与退款解密密钥派生均为协议规定，不可替换
+      - path: wechat/v2/
+        text: "G401|G501"
+        linters:
+          - gosec
+
       # doc.go 文件放宽检查（只有包注释）
       - path: doc\.go
         linters:
@@ -390,6 +401,8 @@ linters:
       - third_party$  # 第三方代码
       - builtin$      # 内置代码
       - examples$     # 示例代码
+      - ^example/     # 本仓库演示入口（单数目录名）
+      - ^tools/       # 本地排障工具，不入版本库
 
 # ═══════════════════════════════════════════════════════════════════
 # 代码格式化器（v2 新增独立配置，与 linters 分离）

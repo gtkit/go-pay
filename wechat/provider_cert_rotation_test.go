@@ -8,7 +8,6 @@ package wechat
 
 import (
 	"bytes"
-	"context"
 	"crypto"
 	"crypto/aes"
 	"crypto/cipher"
@@ -148,7 +147,7 @@ func (s *certServer) serve(w http.ResponseWriter, _ *http.Request) {
 }
 
 // rotationNotifyRequest 构造由指定平台证书私钥签名的合法回调请求。
-func rotationNotifyRequest(t *testing.T, pc *platformCert, apiV3Key string, plaintext []byte) *http.Request {
+func rotationNotifyRequest(t testing.TB, pc *platformCert, apiV3Key string, plaintext []byte) *http.Request {
 	t.Helper()
 
 	block, err := aes.NewCipher([]byte(apiV3Key))
@@ -228,10 +227,10 @@ func TestParseNotifyPlatformCertRotation(t *testing.T) {
 		t.Fatalf("core.NewClient() error = %v", err)
 	}
 	mgr := downloader.MgrInstance()
-	if err := mgr.RegisterDownloaderWithClient(t.Context(), dlClient, cfg.MchID, cfg.MchAPIv3Key); err != nil {
-		t.Fatalf("RegisterDownloaderWithClient() error = %v", err)
+	if regErr := mgr.RegisterDownloaderWithClient(t.Context(), dlClient, cfg.MchID, cfg.MchAPIv3Key); regErr != nil {
+		t.Fatalf("RegisterDownloaderWithClient() error = %v", regErr)
 	}
-	t.Cleanup(func() { mgr.RemoveDownloader(context.Background(), cfg.MchID) })
+	t.Cleanup(func() { mgr.RemoveDownloader(t.Context(), cfg.MchID) })
 
 	provider, err := NewProviderWithConfig(t.Context(), cfg)
 	if err != nil {
@@ -315,10 +314,10 @@ func TestParseNotifyPublicKeyMigration(t *testing.T) {
 		t.Fatalf("core.NewClient() error = %v", err)
 	}
 	mgr := downloader.MgrInstance()
-	if err := mgr.RegisterDownloaderWithClient(t.Context(), dlClient, cfg.MchID, cfg.MchAPIv3Key); err != nil {
-		t.Fatalf("RegisterDownloaderWithClient() error = %v", err)
+	if regErr := mgr.RegisterDownloaderWithClient(t.Context(), dlClient, cfg.MchID, cfg.MchAPIv3Key); regErr != nil {
+		t.Fatalf("RegisterDownloaderWithClient() error = %v", regErr)
 	}
-	t.Cleanup(func() { mgr.RemoveDownloader(context.Background(), cfg.MchID) })
+	t.Cleanup(func() { mgr.RemoveDownloader(t.Context(), cfg.MchID) })
 
 	provider, err := NewProviderWithConfig(t.Context(), cfg)
 	if err != nil {

@@ -15,9 +15,11 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/gtkit/go-pay/paymgr"
@@ -45,7 +47,7 @@ import (
 // Config 含商户私钥与 APIv3 密钥等敏感凭据。fmt 系列打印（%v / %+v / %s / %#v）
 // 经 String / GoString 输出脱敏摘要；但 json.Marshal 与反射遍历仍会暴露
 // 字段原文，请勿将 Config 序列化输出。
-type Config struct {
+type Config struct { //nolint:recvcheck // String/GoString 需值接收者以覆盖值与指针两种打印形态，其余方法按惯例用指针
 	AppID                    string            // 开放平台应用的 appid（微信开放平台注册的移动应用）
 	MchID                    string            // 商户号
 	MchCertSerialNumber      string            // 商户证书序列号
@@ -83,13 +85,16 @@ func (f optionFunc) apply(cfg *Config) error {
 
 func (c *Config) apply(dst *Config) error {
 	if c == nil {
-		return fmt.Errorf("wechat: config is required")
+		return errors.New("wechat: config is required")
 	}
 	*dst = *c
 	return nil
 }
 
 // Provider 微信支付提供者（以 APP 支付为主）.
+//
+// Provider 满足 paymgr.Provider 的并发契约：构造完成后内部状态只读，
+// 所有方法可被多个 goroutine 并发调用（平台证书轮换由 SDK 下载器内部加锁管理）。
 type Provider struct {
 	cfg           *Config
 	client        *core.Client
@@ -100,30 +105,30 @@ type Provider struct {
 // Validate 校验配置完整性.
 func (c *Config) Validate() error {
 	if c.AppID == "" {
-		return fmt.Errorf("wechat: app_id is required")
+		return errors.New("wechat: app_id is required")
 	}
 	if c.MchID == "" {
-		return fmt.Errorf("wechat: mch_id is required")
+		return errors.New("wechat: mch_id is required")
 	}
 	if c.MchCertSerialNumber == "" {
-		return fmt.Errorf("wechat: mch_cert_serial_number is required")
+		return errors.New("wechat: mch_cert_serial_number is required")
 	}
 	if c.MchAPIv3Key == "" {
-		return fmt.Errorf("wechat: mch_apiv3_key is required")
+		return errors.New("wechat: mch_apiv3_key is required")
 	}
 	if len(c.MchAPIv3Key) != 32 {
 		return fmt.Errorf("wechat: mch_apiv3_key must be exactly 32 bytes, got %d", len(c.MchAPIv3Key))
 	}
 	if c.MchPrivateKey == nil && c.MchPrivateKeyPEM == "" && c.MchPrivateKeyPath == "" {
-		return fmt.Errorf("wechat: mch_private_key, mch_private_key_pem or mch_private_key_path is required")
+		return errors.New("wechat: mch_private_key, mch_private_key_pem or mch_private_key_path is required")
 	}
 	hasCert := c.hasPlatformCertSource()
 	hasPublicKey := c.hasPublicKeySource()
 	if hasPublicKey && c.WechatPayPublicKeyID == "" {
-		return fmt.Errorf("wechat: wechat_pay_public_key_id is required when a wechat pay public key is provided")
+		return errors.New("wechat: wechat_pay_public_key_id is required when a wechat pay public key is provided")
 	}
 	if !hasCert && !hasPublicKey {
-		return fmt.Errorf("wechat: platform certificate (wechatpay_certificate/_pem/_path) " +
+		return errors.New("wechat: platform certificate (wechatpay_certificate/_pem/_path) " +
 			"or wechat pay public key (wechat_pay_public_key/_pem/_path) is required")
 	}
 	return nil
@@ -308,7 +313,7 @@ func NewProvider(ctx context.Context, opts ...Option) (*Provider, error) {
 // 证书序列号后必须重启进程，否则证书下载与回调解密仍使用旧凭据。
 func NewProviderWithConfig(ctx context.Context, cfg *Config) (*Provider, error) {
 	if cfg == nil {
-		return nil, fmt.Errorf("wechat: config is required")
+		return nil, errors.New("wechat: config is required")
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
@@ -324,7 +329,7 @@ func NewProviderWithConfig(ctx context.Context, cfg *Config) (*Provider, error) 
 
 	// 根据配置自动选择验签模式：配置了微信支付公钥则走公钥模式，否则走平台证书模式。
 	// 两种 AuthCipher 都一次性完成请求签名、应答验签与敏感信息加解密的注册。
-	clientOption, verifier, err := buildAuthCipher(cfg, privateKey)
+	clientOption, verifier, err := buildAuthCipher(ctx, cfg, privateKey)
 	if err != nil {
 		return nil, err
 	}
@@ -358,8 +363,8 @@ func NewProviderWithConfig(ctx context.Context, cfg *Config) (*Provider, error) 
 // 平台证书模式使用 option.WithWechatPayAutoAuthCipher（自动下载并轮转平台证书），
 // 回调验签器复用其注册的证书下载器的动态证书源，与 API 应答验签共享同一来源，
 // 平台证书轮换后新序列号证书无需重建 Provider 即可生效。
-func buildAuthCipher(cfg *Config, privateKey *rsa.PrivateKey) (core.ClientOption, auth.Verifier, error) {
-	if cfg.usePublicKey() {
+func buildAuthCipher(ctx context.Context, cfg *Config, privateKey *rsa.PrivateKey) (core.ClientOption, auth.Verifier, error) {
+	if cfg.usePublicKey() { //nolint:nestif // 顺序加载/透传链，嵌套即业务步骤，拆分徒增跳转
 		publicKey, err := resolvePublicKey(cfg)
 		if err != nil {
 			return nil, nil, fmt.Errorf("wechat: load public key: %w", err)
@@ -379,9 +384,9 @@ func buildAuthCipher(cfg *Config, privateKey *rsa.PrivateKey) (core.ClientOption
 				return nil, nil, fmt.Errorf("wechat: load platform cert: %w", err)
 			}
 			mgr := downloader.MgrInstance()
-			if !mgr.HasDownloader(context.Background(), cfg.MchID) {
+			if !mgr.HasDownloader(ctx, cfg.MchID) {
 				if err := mgr.RegisterDownloaderWithPrivateKey(
-					context.Background(), privateKey, cfg.MchCertSerialNumber, cfg.MchID, cfg.MchAPIv3Key,
+					ctx, privateKey, cfg.MchCertSerialNumber, cfg.MchID, cfg.MchAPIv3Key,
 				); err != nil {
 					return nil, nil, fmt.Errorf("wechat: register cert downloader for migration: %w", err)
 				}
@@ -417,7 +422,7 @@ func (p *Provider) Channel() paymgr.Channel {
 // UnifiedOrder 统一下单
 //
 // 当前支持 APP、JSAPI、小程序/公众号、Native 扫码和 H5 支付。
-func (p *Provider) UnifiedOrder(ctx context.Context, req *paymgr.UnifiedOrderRequest) (*paymgr.UnifiedOrderResponse, error) {
+func (p *Provider) UnifiedOrder(ctx context.Context, req *paymgr.UnifiedOrderRequest) (*paymgr.UnifiedOrderResponse, error) { //nolint:cyclop,gocognit // 渠道适配为平铺顺序分支，属本质复杂度，拆分徒增跳转
 	if err := req.Validate(); err != nil {
 		return nil, err
 	}
@@ -618,7 +623,7 @@ func (p *Provider) QueryOrder(ctx context.Context, req *paymgr.QueryOrderRequest
 	return resp, nil
 }
 
-// CloseOrder 关闭订单
+// CloseOrder 关闭订单.
 func (p *Provider) CloseOrder(ctx context.Context, req *paymgr.CloseOrderRequest) error {
 	if err := req.Validate(); err != nil {
 		return err
@@ -718,9 +723,9 @@ const maxNotifyBytes = 1 << 20 // 1 MiB
 //
 // 回调通知的 Transaction 结构与支付方式无关（APP/JSAPI/Native 共用同一格式），
 // 使用 pays.Transaction 通用结构体。
-func (p *Provider) ParseNotify(ctx context.Context, r *http.Request) (*paymgr.NotifyResult, error) {
+func (p *Provider) ParseNotify(ctx context.Context, r *http.Request) (*paymgr.NotifyResult, error) { //nolint:cyclop // 渠道适配为平铺顺序分支，属本质复杂度，拆分徒增跳转
 	if p.notifyHandler == nil {
-		return nil, fmt.Errorf("wechat: notify handler not initialized")
+		return nil, errors.New("wechat: notify handler not initialized")
 	}
 	if r == nil || r.Body == nil {
 		return nil, fmt.Errorf("%w: nil request", paymgr.ErrInvalidNotify)
@@ -826,7 +831,7 @@ type refundNotifyResource struct {
 // resource 解密后的 JSON 字段与支付通知不同（状态字段名为 refund_status）。
 func (p *Provider) ParseRefundNotify(ctx context.Context, r *http.Request) (*paymgr.RefundNotifyResult, error) {
 	if p.notifyHandler == nil {
-		return nil, fmt.Errorf("wechat: notify handler not initialized")
+		return nil, errors.New("wechat: notify handler not initialized")
 	}
 	if r == nil || r.Body == nil {
 		return nil, fmt.Errorf("%w: nil request", paymgr.ErrInvalidNotify)
@@ -916,7 +921,7 @@ func (p *Provider) ACKNotify(w http.ResponseWriter) {
 //
 // 参考文档: https://pay.weixin.qq.com/doc/v3/merchant/4012791455
 func (p *Provider) buildAppPayParams(prepayID string) (string, error) {
-	timestamp := fmt.Sprintf("%d", time.Now().Unix())
+	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
 	nonceStr, err := generateNonceStr()
 	if err != nil {
 		return "", fmt.Errorf("generate nonce: %w", err)
@@ -953,7 +958,7 @@ func (p *Provider) buildAppPayParams(prepayID string) (string, error) {
 
 // buildJSAPIPayParams 生成 JSAPI 调起微信支付所需的签名参数。
 func (p *Provider) buildJSAPIPayParams(prepayID string) (string, error) {
-	timestamp := fmt.Sprintf("%d", time.Now().Unix())
+	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
 	nonceStr, err := generateNonceStr()
 	if err != nil {
 		return "", fmt.Errorf("generate nonce: %w", err)
@@ -994,13 +999,13 @@ func buildH5SceneInfo(req *paymgr.UnifiedOrderRequest) *h5.SceneInfo {
 	}
 }
 
-// generateNonceStr 生成 32 位随机字符串
+// generateNonceStr 生成 32 位随机字符串.
 func generateNonceStr() (string, error) {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%x", b), nil
+	return hex.EncodeToString(b), nil
 }
 
 // mapWechatRefundStatus 将 QueryRefund 返回的 Status 指针映射为统一退款状态.
@@ -1030,7 +1035,7 @@ func mapWechatRefundStatusString(state string) paymgr.RefundStatus {
 	}
 }
 
-// mapWechatTradeState 微信交易状态映射到统一状态
+// mapWechatTradeState 微信交易状态映射到统一状态.
 func mapWechatTradeState(state string) paymgr.TradeStatus {
 	switch state {
 	case "SUCCESS":
@@ -1046,7 +1051,7 @@ func mapWechatTradeState(state string) paymgr.TradeStatus {
 	}
 }
 
-// wrapWechatError 包装微信 SDK 错误为统一错误类型
+// wrapWechatError 包装微信 SDK 错误为统一错误类型.
 func wrapWechatError(err error) error {
 	if err == nil {
 		return nil
@@ -1070,7 +1075,7 @@ func wrapWechatError(err error) error {
 	return paymgr.NewChannelError(paymgr.ChannelWechat, "UNKNOWN", err.Error(), err)
 }
 
-// 指针解引用辅助函数，避免 nil panic
+// 指针解引用辅助函数，避免 nil panic.
 func derefString(p *string) string {
 	if p == nil {
 		return ""
@@ -1092,7 +1097,7 @@ func parseTime(t string) (time.Time, error) {
 	layouts := []string{
 		time.RFC3339Nano,
 		time.RFC3339,
-		"2006-01-02 15:04:05",
+		time.DateTime,
 	}
 	for _, layout := range layouts {
 		if res, err := time.Parse(layout, t); err == nil {
@@ -1111,7 +1116,7 @@ func resolvePrivateKey(cfg *Config) (*rsa.PrivateKey, error) {
 	case cfg.MchPrivateKeyPath != "":
 		return utils.LoadPrivateKeyWithPath(cfg.MchPrivateKeyPath)
 	default:
-		return nil, fmt.Errorf("missing merchant private key")
+		return nil, errors.New("missing merchant private key")
 	}
 }
 
@@ -1124,7 +1129,7 @@ func resolvePlatformCertificate(cfg *Config) (*x509.Certificate, error) {
 	case cfg.WechatPayCertificatePath != "":
 		return utils.LoadCertificateWithPath(cfg.WechatPayCertificatePath)
 	default:
-		return nil, fmt.Errorf("missing platform certificate")
+		return nil, errors.New("missing platform certificate")
 	}
 }
 
@@ -1137,6 +1142,6 @@ func resolvePublicKey(cfg *Config) (*rsa.PublicKey, error) {
 	case cfg.WechatPayPublicKeyPath != "":
 		return utils.LoadPublicKeyWithPath(cfg.WechatPayPublicKeyPath)
 	default:
-		return nil, fmt.Errorf("missing wechat pay public key")
+		return nil, errors.New("missing wechat pay public key")
 	}
 }

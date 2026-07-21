@@ -5,6 +5,7 @@ import (
 	"crypto/md5"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -36,7 +37,7 @@ func parseV2Time(s string) (time.Time, error) {
 	if s == "" {
 		return time.Time{}, nil
 	}
-	for _, layout := range []string{v2TimeLayout, "2006-01-02 15:04:05"} {
+	for _, layout := range []string{v2TimeLayout, time.DateTime} {
 		if t, err := time.ParseInLocation(layout, s, beijing); err == nil {
 			return t, nil
 		}
@@ -84,7 +85,7 @@ func pkcs7Unpad(data []byte, blockSize int) ([]byte, error) {
 	}
 	for _, b := range data[n-pad:] {
 		if int(b) != pad {
-			return nil, fmt.Errorf("pkcs7: inconsistent padding bytes")
+			return nil, errors.New("pkcs7: inconsistent padding bytes")
 		}
 	}
 	return data[:n-pad], nil

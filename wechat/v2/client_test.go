@@ -189,6 +189,6 @@ func TestNewProviderBadCert(t *testing.T) {
 }
 
 // 确保实现满足 paymgr.Provider 接口（编译期已断言，这里运行期再确认）。
-func TestProviderImplementsInterface(t *testing.T) {
+func TestProviderImplementsInterface(_ *testing.T) {
 	var _ paymgr.Provider = (*Provider)(nil)
 }

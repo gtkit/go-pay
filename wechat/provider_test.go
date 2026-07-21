@@ -236,8 +236,8 @@ func TestBuildJSAPIPayParams(t *testing.T) {
 		SignType  string `json:"signType"`
 		PaySign   string `json:"paySign"`
 	}
-	if err := json.Unmarshal([]byte(got), &params); err != nil {
-		t.Fatalf("json.Unmarshal() error = %v", err)
+	if decErr := json.Unmarshal([]byte(got), &params); decErr != nil {
+		t.Fatalf("json.Unmarshal() error = %v", decErr)
 	}
 
 	if params.AppID != "wx1234567890" {

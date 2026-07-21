@@ -82,7 +82,7 @@ func TestConfigValidatePublicKeyMode(t *testing.T) {
 		},
 		{
 			name:    "证书与公钥均缺",
-			mutate:  func(c *Config) {},
+			mutate:  func(_ *Config) {},
 			wantErr: "platform certificate",
 		},
 	}
@@ -233,7 +233,7 @@ func TestBuildAuthCipherSelectsVerifier(t *testing.T) {
 		cfg.WechatPayPublicKeyID = "PUB_KEY_ID_1"
 		cfg.WechatPayPublicKey = &priv.PublicKey
 
-		_, verifier, err := buildAuthCipher(cfg, priv)
+		_, verifier, err := buildAuthCipher(t.Context(), cfg, priv)
 		if err != nil {
 			t.Fatalf("buildAuthCipher() error = %v", err)
 		}
@@ -246,7 +246,7 @@ func TestBuildAuthCipherSelectsVerifier(t *testing.T) {
 		cfg := baseConfig(priv)
 		cfg.WechatPayCertificate = testCertificate(t, priv)
 
-		_, verifier, err := buildAuthCipher(cfg, priv)
+		_, verifier, err := buildAuthCipher(t.Context(), cfg, priv)
 		if err != nil {
 			t.Fatalf("buildAuthCipher() error = %v", err)
 		}
@@ -264,7 +264,7 @@ func TestNewProviderWithConfigPublicKeyMode(t *testing.T) {
 	cfg.WechatPayPublicKeyID = "PUB_KEY_ID_0000000000000000000000000000"
 	cfg.WechatPayPublicKey = &priv.PublicKey
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 
 	p, err := NewProviderWithConfig(ctx, cfg)

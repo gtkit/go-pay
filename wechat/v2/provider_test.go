@@ -645,7 +645,7 @@ func TestACKNotify(t *testing.T) {
 	p.ACKNotify(rec)
 
 	body := rec.Body.String()
-	if !bytes.Contains([]byte(body), []byte("SUCCESS")) {
+	if !strings.Contains(body, "SUCCESS") {
 		t.Fatalf("ACK body = %q, want contains SUCCESS", body)
 	}
 	if rec.Code != http.StatusOK {

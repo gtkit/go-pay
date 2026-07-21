@@ -34,7 +34,7 @@ func (p *Provider) Channel() paymgr.Channel {
 // 支持 APP / JSAPI / Native / H5(MWEB) 四种交易类型。APP 与 JSAPI 会在下单
 // 成功后生成调起支付的二次签名，分别写入响应的 AppParams 与 JSAPIParams；
 // Native 返回 CodeURL，H5 返回 H5URL。v2 统一下单要求终端 IP，故 ClientIP 必填。
-func (p *Provider) UnifiedOrder(ctx context.Context, req *paymgr.UnifiedOrderRequest) (*paymgr.UnifiedOrderResponse, error) {
+func (p *Provider) UnifiedOrder(ctx context.Context, req *paymgr.UnifiedOrderRequest) (*paymgr.UnifiedOrderResponse, error) { //nolint:cyclop // 渠道适配为平铺顺序分支，属本质复杂度，拆分徒增跳转
 	// 请求未提供 NotifyURL 时回退到配置级默认值；浅拷贝后填充，不修改调用方的 req。
 	if req != nil && req.NotifyURL == "" && p.cfg.NotifyURL != "" {
 		clone := *req
@@ -65,9 +65,9 @@ func (p *Provider) UnifiedOrder(ctx context.Context, req *paymgr.UnifiedOrderReq
 		params["time_expire"] = formatV2Time(req.ExpireAt)
 	}
 	if len(req.Metadata) > 0 {
-		attach, err := jsonString(req.Metadata)
-		if err != nil {
-			return nil, fmt.Errorf("wechat/v2: marshal metadata: %w", err)
+		attach, encErr := jsonString(req.Metadata)
+		if encErr != nil {
+			return nil, fmt.Errorf("wechat/v2: marshal metadata: %w", encErr)
 		}
 		params["attach"] = attach
 	}
@@ -82,11 +82,11 @@ func (p *Provider) UnifiedOrder(ctx context.Context, req *paymgr.UnifiedOrderReq
 		params["product_id"] = req.OutTradeNo
 	case paymgr.TradeTypeH5:
 		// MWEB 统一下单要求 scene_info，缺失时微信网关会拒绝。
-		sceneInfo, err := jsonString(map[string]any{
+		sceneInfo, encErr := jsonString(map[string]any{
 			"h5_info": map[string]string{"type": "Wap"},
 		})
-		if err != nil {
-			return nil, fmt.Errorf("wechat/v2: marshal scene_info: %w", err)
+		if encErr != nil {
+			return nil, fmt.Errorf("wechat/v2: marshal scene_info: %w", encErr)
 		}
 		params["scene_info"] = sceneInfo
 	}
@@ -261,7 +261,7 @@ func (p *Provider) QueryRefund(ctx context.Context, req *paymgr.QueryRefundReque
 // 读取 v2 XML 通知、按 sign_type 验签后映射为 paymgr.NotifyResult。
 // result_code 为 SUCCESS 时交易状态为已支付，否则为异常，且失败原因
 // err_code / err_code_des 会写入 Metadata 便于排障。
-func (p *Provider) ParseNotify(_ context.Context, r *http.Request) (*paymgr.NotifyResult, error) {
+func (p *Provider) ParseNotify(_ context.Context, r *http.Request) (*paymgr.NotifyResult, error) { //nolint:cyclop // 渠道适配为平铺顺序分支，属本质复杂度，拆分徒增跳转
 	m, err := readNotify(r)
 	if err != nil {
 		return nil, err
@@ -272,8 +272,8 @@ func (p *Provider) ParseNotify(_ context.Context, r *http.Request) (*paymgr.Noti
 	if !verifySign(m, p.cfg.APIKey, notifySignType(m)) {
 		return nil, fmt.Errorf("%w: wechat v2 notify sign mismatch", paymgr.ErrInvalidSign)
 	}
-	if err := p.checkNotifyIdentity(m); err != nil {
-		return nil, err
+	if idErr := p.checkNotifyIdentity(m); idErr != nil {
+		return nil, idErr
 	}
 
 	status := paymgr.TradeStatusError
@@ -367,8 +367,8 @@ func (p *Provider) ParseRefundNotify(_ context.Context, r *http.Request) (*paymg
 		return nil, fmt.Errorf("%w: return_code=%s", paymgr.ErrInvalidNotify, m["return_code"])
 	}
 	// 外层 appid/mch_id 未参与签名，比对只防错投；防伪造由 req_info 解密保证。
-	if err := p.checkNotifyIdentity(m); err != nil {
-		return nil, err
+	if idErr := p.checkNotifyIdentity(m); idErr != nil {
+		return nil, idErr
 	}
 	reqInfo := m["req_info"]
 	if reqInfo == "" {
