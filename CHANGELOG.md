@@ -2,7 +2,7 @@
 
 本文件记录 `go-pay` 的公开变更。版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [v1.7.0] - 2026-07-21
 
 ### Added
 
@@ -26,6 +26,12 @@
 - **通知入口边界加固**：三渠道通知解析统一 1 MiB 请求体上限，超限返回错误（微信 v2 由静默截断改为报错）；nil request / nil body 返回 `ErrInvalidNotify` 而非 panic
 - **支付成功通知强制必返字段**：三渠道 `ParseNotify` 要求商户订单号存在；交易成功时渠道交易号必须存在、金额必须存在且大于 0（支付宝 `total_amount`、微信 v3 `amount.total`、微信 v2 `total_fee`），缺失或非正返回 `ErrInvalidNotify`，防止异常报文被记为有效支付
 - **退款通知强制必返字段**：微信 v3 / v2 `ParseRefundNotify` 要求商户订单号、商户退款单号、退款状态存在，退款金额必须存在且大于 0，缺失或非正返回 `ErrInvalidNotify`——解密成功不再是退款通知有效的充分条件
+
+## [v1.6.1] - 2026-06-17
+
+### Changed
+
+- 内部 JSON 依赖 `github.com/gtkit/json` 升级至 v2 系列并同步导入路径，对外接口与行为无变化
 
 ## [v1.6.0] - 2026-06-12
 
