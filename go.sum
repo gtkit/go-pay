@@ -14,8 +14,8 @@ github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSs
 github.com/goccy/go-json v0.10.6 h1:p8HrPJzOakx/mn/bQtjgNjdTcN+/S6FcG2CTtQOrHVU=
 github.com/goccy/go-json v0.10.6/go.mod h1:oq7eo15ShAhp70Anwd5lgX2pLfOS3QCiwU/PULtXL6M=
 github.com/google/gofuzz v1.0.0/go.mod h1:dBl0BpW6vV/+mYPU4Po3pmUjxk6FQPldtuIdl/M65Eg=
-github.com/gtkit/json/v2 v2.0.7 h1:Wbx/r9Sg+9yUSOjElppPIvLZZ+jvlu2iDEqIdqor1sQ=
-github.com/gtkit/json/v2 v2.0.7/go.mod h1:Rp4V9M1F+k3EMXoAbTICaT3hP/mIO/wnCEUDW3cxgow=
+github.com/gtkit/json/v2 v2.1.1 h1:BUFYg9s8enERS2pKnFnShY0M0XCWU/apkY9YkRV8DKk=
+github.com/gtkit/json/v2 v2.1.1/go.mod h1:rlCUDY60V0C/cycaJ2kpnRnbMcSK5bNZkxVjBFsg4EM=
 github.com/json-iterator/go v1.1.12 h1:PV8peI4a0ysnczrg+LtxykD8LfKY9ML6u2jnxaEnrnM=
 github.com/json-iterator/go v1.1.12/go.mod h1:e30LSqwooZae/UwlEbR2852Gd8hjQvJoHmT4TnhNGBo=
 github.com/klauspost/cpuid/v2 v2.4.0 h1:S6Hrbc7+ywsr0r+RLapfGBHfyefhCTwEh3A0tV913Dw=
