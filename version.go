@@ -3,4 +3,4 @@
 package gopay
 
 // Version 当前模块版本号，与仓库发布标签保持一致（SemVer，vX.Y.Z）。
-const Version = "v1.8.0"
+const Version = "v1.9.0"
