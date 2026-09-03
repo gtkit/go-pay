@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+## [v1.9.0] - 2026-09-03
+
+### Changed
+
+- 最低 Go 版本要求提升至 `1.27`，下游需使用 Go 1.27 及以上工具链构建
+
+## [v1.8.0] - 2026-07-21
+
 ### Added
 
 - `NotifyResult` 新增结构化退款字段 `Refund *RefundEvent`（含 `OutRefundNo` 商户退款单号、`RefundedTotal` 累计退款总额、`RefundedAt` 退款时间），支付宝退款事件不再依赖 `Metadata` 字符串约定即可定位退款单；Metadata 三键透传保留兼容。微信两渠道退款通知走独立端点，该字段恒为 nil
