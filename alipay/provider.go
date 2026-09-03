@@ -16,9 +16,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"strings"
-
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gtkit/go-pay/paymgr"

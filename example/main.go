@@ -4,10 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
-
 	"log"
 	"net/http"
-
 	"time"
 
 	"github.com/gtkit/go-pay/alipay"

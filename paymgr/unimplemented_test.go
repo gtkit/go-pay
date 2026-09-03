@@ -25,9 +25,9 @@ var _ Provider = (*orderOnlyProvider)(nil)
 
 // 编译期断言：完整 Provider 可按能力小接口使用。
 var (
-	_ OrderProvider  = (Provider)(nil)
-	_ RefundProvider = (Provider)(nil)
-	_ NotifyParser   = (Provider)(nil)
+	_ OrderProvider  = Provider(nil)
+	_ RefundProvider = Provider(nil)
+	_ NotifyParser   = Provider(nil)
 )
 
 func TestUnimplementedProviderDefaults(t *testing.T) {
