@@ -14,6 +14,10 @@ RELEASE_REMOTE    ?= gtkit
 COVERAGE_MIN      ?= 0
 REQUIRE_CHANGELOG ?= 0
 EXTRA_TEST_TARGET ?=
+# GOSEC_EXCLUDE      独立 gosec 跳过的规则，均已在 .golangci.yml 或源码 nolint 中书面决策：
+#                    G115 负数转换有非负证明、G304 私钥路径由调用方配置、
+#                    G401/G501 微信 V2 协议强制 MD5、G706 example 打印已验签回调字段
+GOSEC_EXCLUDE     ?= G115,G304,G401,G501,G706
 tool: ## Lint Go code with the installed golangci-lint
 	@ echo "▶️ golangci-lint run"
 	golangci-lint run $(LINT_TARGETS)
@@ -23,7 +27,7 @@ tool: ## Lint Go code with the installed golangci-lint
 ## govulncheck 检查漏洞 go install golang.org/x/vuln/cmd/govulncheck@latest
 check:
 	govulncheck ./...
-	gosec ./...
+	gosec -exclude=$(GOSEC_EXCLUDE) ./...
 tag:
 	@set -e; \
 	if [ -n "$$(git status --porcelain)" ]; then \
@@ -50,7 +54,7 @@ tag:
 	fi; \
 	echo "▶️ benchmark"; go test -bench=. -benchmem -count=3 -run='^$$' ./... >/dev/null; \
 	echo "▶️ govulncheck"; govulncheck ./...; \
-	echo "▶️ gosec"; gosec -quiet ./...; \
+	echo "▶️ gosec"; gosec -quiet -exclude=$(GOSEC_EXCLUDE) ./...; \
 	current=$$(grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' version.go | head -n1 | tr -d 'v'); \
 	if [ -z "$$current" ]; then echo "✗ version.go 中未找到版本号"; exit 1; fi; \
 	maj=$$(echo $$current | cut -d. -f1); \
